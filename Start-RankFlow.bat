@@ -1,25 +1,12 @@
 @echo off
-echo ===================================================
-echo Welcome to RankFlow - Your Viral Video Downloader
-echo ===================================================
-echo.
-echo Installing requirements... please wait.
-echo.
-
-cd web
-call npm install
-if %errorlevel% neq 0 (
-    echo [ERROR] Failed to install dependencies. Make sure Node.js is installed!
+title RankFlow
+cd /d "%~dp0"
+where node >nul 2>nul || (
+    echo.
+    echo   Node.js is missing. Run Install-RankFlow.bat first.
+    echo.
     pause
-    exit /b %errorlevel%
+    exit /b 1
 )
-
-echo.
-echo Starting RankFlow...
-echo Keep this window open!
-echo.
-echo Press Ctrl+C in this window to stop the application.
-echo.
-start http://localhost:3000
-call npm run dev
-pause
+rem  One line, because an update may change this file while it runs
+(node scripts\rankflow.mjs start || pause) & exit /b

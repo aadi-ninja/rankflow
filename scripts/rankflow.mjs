@@ -1,0 +1,180 @@
+// Sets up, updates and starts RankFlow. Start-RankFlow.bat and
+// Install-RankFlow.bat both run this file.
+//   node scripts/rankflow.mjs start    updates and starts it
+//   node scripts/rankflow.mjs setup    the same, and puts an icon on the desktop
+import { spawn, spawnSync } from "child_process";
+import { createHash } from "crypto";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const WEB = path.join(ROOT, "web");
+const TOOLS = path.join(ROOT, "tools");
+const NOTES = path.join(TOOLS, "rankflow.json"); // what was installed and built last
+const PORT = Number(process.env.RANKFLOW_PORT) || 3000; // Google sign-in is set up for 3000
+const ADDRESS = `http://localhost:${PORT}`;
+const DAY = 20 * 60 * 60 * 1000;
+
+const say = (text) => console.log(`  ${text}`);
+const stop = (text) => { console.log(`\n  ${text}\n`); process.exit(1); };
+const notes = existsSync(NOTES) ? JSON.parse(readFileSync(NOTES, "utf8")) : {};
+const note = (change) => { mkdirSync(TOOLS, { recursive: true }); writeFileSync(NOTES, JSON.stringify(Object.assign(notes, change), null, 2)); };
+const hash = (text) => createHash("sha256").update(text).digest("hex").slice(0, 16);
+
+/** Runs a program. Returns what it wrote, or null if it failed. */
+function run(program, args, { cwd = ROOT, show = false, seconds = 600 } = {}) {
+  const done = spawnSync(program, args, { cwd, encoding: "utf8", windowsHide: true, timeout: seconds * 1000, stdio: show ? "inherit" : ["ignore", "pipe", "pipe"], env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+  return done.status === 0 ? (done.stdout ?? "").trim() || true : null;
+}
+// npm comes with Node.js, next to node.exe
+const npmFile = path.join(path.dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
+const npm = (args) => (existsSync(npmFile) ? run(process.execPath, [npmFile, ...args], { cwd: WEB, show: true }) : run("cmd", ["/c", "npm", ...args], { cwd: WEB, show: true }));
+
+// ── New versions of RankFlow ──
+
+/** Gets the newest version. Returns the version from before, if it changed. */
+function getUpdate() {
+  if (!existsSync(path.join(ROOT, ".git")) || !run("git", ["rev-parse", "@{u}"])) return null;
+  if (run("git", ["status", "--porcelain", "--untracked-files=no"]) !== true) return null; // somebody works on the files here
+  say("Looking for a new version");
+  if (!run("git", ["fetch", "--quiet"], { seconds: 15 })) return null; // no internet: start what is here
+  const before = run("git", ["rev-parse", "HEAD"]);
+  const newest = run("git", ["rev-parse", "@{u}"]);
+  if (before === newest || newest === notes.badVersion) return null;
+  return run("git", ["merge", "--ff-only", "--quiet", "@{u}"]) ? before : null;
+}
+
+// ── What RankFlow needs ──
+
+function settings() {
+  const file = path.join(WEB, ".env.local");
+  if (existsSync(file)) return;
+  // The extension already holds the same public address and key
+  const text = readFileSync(path.join(ROOT, "extension", "background.js"), "utf8");
+  const url = text.match(/https:\/\/[\w-]+\.supabase\.co/)?.[0];
+  const key = text.match(/["'](eyJ[\w-]+\.[\w-]+\.[\w-]+|sb_publishable_[\w-]+)["']/)?.[1];
+  if (!url || !key) stop("The database address is missing in extension/background.js.");
+  writeFileSync(file, `NEXT_PUBLIC_SUPABASE_URL=${url}\nNEXT_PUBLIC_SUPABASE_ANON_KEY=${key}\n`);
+}
+
+function packages() {
+  const wanted = hash(readFileSync(path.join(WEB, "package-lock.json")));
+  if (notes.packages === wanted && existsSync(path.join(WEB, "node_modules"))) return true;
+  say("Installing parts, this takes a minute");
+  if (!npm(["ci", "--no-audit", "--no-fund", "--loglevel=error"])) return false;
+  note({ packages: wanted });
+  return true;
+}
+
+// Changes when any file of the website changes
+function websiteVersion() {
+  const files = [];
+  const look = (folder) => readdirSync(folder, { withFileTypes: true }).forEach((f) => (f.isDirectory() ? look(path.join(folder, f.name)) : files.push(path.join(folder, f.name))));
+  look(path.join(WEB, "src"));
+  look(path.join(WEB, "public"));
+  for (const name of ["package-lock.json", "next.config.mjs", "postcss.config.mjs", ".env.local"]) files.push(path.join(WEB, name));
+  return hash(files.filter(existsSync).map((f) => path.relative(WEB, f) + hash(readFileSync(f))).sort().join());
+}
+
+function website() {
+  const wanted = websiteVersion();
+  if (notes.website === wanted && existsSync(path.join(WEB, ".next", "BUILD_ID"))) return true;
+  say("Building RankFlow, this takes a moment");
+  note({ website: null });
+  if (!run(process.execPath, [path.join(WEB, "node_modules", "next", "dist", "bin", "next"), "build"], { cwd: WEB })) return false;
+  note({ website: wanted });
+  return true;
+}
+
+// yt-dlp has to stay new, because the video sites change all the time.
+// RankFlow has its own copy, so other programs keep theirs.
+function ytDlp() {
+  const folder = path.join(TOOLS, "yt-dlp");
+  const python = path.join(folder, "Scripts", "python.exe");
+  const works = () => existsSync(python) && run(python, ["-c", "import yt_dlp"], { seconds: 60 });
+  const install = (seconds) => run(python, ["-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--upgrade", "yt-dlp[default]"], { seconds });
+  if (existsSync(python) && Date.now() - (notes.ytDlpChecked || 0) < DAY) return;
+  if (existsSync(python)) {
+    say("Updating the video downloader");
+    note({ ytDlpChecked: Date.now() });
+    install(90);
+    if (works()) return;
+  }
+  // Newest yt-dlp versions need Python 3.11 or newer
+  const isNew = ["-c", "import sys; sys.exit(sys.version_info < (3, 11))"];
+  const base = [["py", "-3.13"], ["py", "-3.14"], ["py", "-3.12"], ["py", "-3.11"], ["python"], ["py", "-3"]].find(([p, ...a]) => run(p, [...a, ...isNew], { seconds: 20 }));
+  if (!base) { say("Python 3.11 or newer was not found, so the downloader of this PC is used."); return; }
+  say("Setting up the video downloader");
+  rmSync(folder, { recursive: true, force: true });
+  const [program, ...args] = base;
+  if (run(program, [...args, "-m", "venv", folder]) && install(300) && works()) note({ ytDlpChecked: Date.now() });
+  else {
+    rmSync(folder, { recursive: true, force: true }); // RankFlow uses the one of this PC then
+    say("The video downloader could not be set up now. RankFlow tries again next time.");
+  }
+}
+
+function prepare() {
+  const before = getUpdate();
+  settings();
+  ytDlp();
+  if (packages() && website()) {
+    if (before) say("Updated to the newest version.");
+    return;
+  }
+  // The new version does not work here: go back to the one that did
+  if (before && run("git", ["rev-parse", "HEAD"]) !== before) {
+    const bad = run("git", ["rev-parse", "HEAD"]);
+    say("The new version has a problem. Going back to the one before.");
+    if (run("git", ["reset", "--keep", "--quiet", before])) {
+      note({ badVersion: bad });
+      if (packages() && website()) return;
+    }
+  }
+  stop("RankFlow could not be prepared. Check your internet connection and start it again.");
+}
+
+// ── Start ──
+
+const answers = (page) => fetch(ADDRESS + page, { signal: AbortSignal.timeout(3000) }).then((r) => r.text(), () => null);
+const openBrowser = () => { if (!process.env.RANKFLOW_QUIET) spawn("cmd", ["/c", "start", "", ADDRESS], { windowsHide: true }); };
+
+async function start() {
+  const running = await answers("/api/store?names=plan");
+  if (running?.startsWith("{")) { say("RankFlow is already open."); openBrowser(); return; }
+  if (running !== null) stop(`Another program uses ${ADDRESS}. If that is the old RankFlow, close its window and start this one again.`);
+  prepare();
+  const server = spawn(process.execPath, [path.join(WEB, "node_modules", "next", "dist", "bin", "next"), "start", "-p", PORT, "-H", "localhost"], { cwd: WEB, stdio: ["ignore", "ignore", "inherit"] });
+  server.on("exit", (code) => stop(`RankFlow stopped${code ? ` (${code})` : ""}.`));
+  for (let i = 0; i < 120 && !(await answers("/")); i++) await new Promise((r) => setTimeout(r, 250));
+  say(`RankFlow is open at ${ADDRESS}`);
+  say("Keep this window open. Close it to stop RankFlow.");
+  openBrowser();
+}
+
+function desktopIcon() {
+  const quote = (text) => `'${text.replace(/'/g, "''")}'`;
+  const made = run("powershell", ["-NoProfile", "-Command", `
+    $desktop = ${process.env.RANKFLOW_DESKTOP ? quote(process.env.RANKFLOW_DESKTOP) : "[Environment]::GetFolderPath('Desktop')"}
+    $icon = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $desktop 'RankFlow.lnk'))
+    $icon.TargetPath = ${quote(path.join(ROOT, "Start-RankFlow.bat"))}
+    $icon.WorkingDirectory = ${quote(ROOT)}
+    $icon.IconLocation = ${quote(path.join(ROOT, "scripts", "rankflow.ico"))}
+    $icon.Save()`]);
+  say(made ? "There is a RankFlow icon on your desktop now." : "No desktop icon could be made. Use Start-RankFlow.bat in the RankFlow folder.");
+}
+
+console.log("\n  RankFlow\n");
+await start();
+if (process.argv[2] === "setup") {
+  desktopIcon();
+  console.log(`
+  One last step, only once, for the save buttons:
+    1. Open chrome://extensions in Chrome
+    2. Turn on Developer mode, at the top right
+    3. Click Load unpacked and choose this folder:
+       ${path.join(ROOT, "extension")}
+    4. Copy your Sync Key from Settings in RankFlow into the extension
+`);
+}
