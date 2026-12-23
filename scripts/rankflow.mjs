@@ -18,8 +18,9 @@ const DAY = 20 * 60 * 60 * 1000;
 
 const say = (text) => console.log(`  ${text}`);
 const stop = (text) => { console.log(`\n  ${text}\n`); process.exit(1); };
-const notes = existsSync(NOTES) ? JSON.parse(readFileSync(NOTES, "utf8")) : {};
-const note = (change) => { mkdirSync(TOOLS, { recursive: true }); writeFileSync(NOTES, JSON.stringify(Object.assign(notes, change), null, 2)); };
+const readNotes = () => { try { return JSON.parse(readFileSync(NOTES, "utf8")); } catch { return {}; } };
+const notes = readNotes();
+const note = (change) => { mkdirSync(TOOLS, { recursive: true }); writeFileSync(NOTES, JSON.stringify(Object.assign(notes, readNotes(), change), null, 2)); };
 const hash = (text) => createHash("sha256").update(text).digest("hex").slice(0, 16);
 
 /** Runs a program. Returns what it wrote, or null if it failed. */
@@ -115,23 +116,23 @@ function ytDlp() {
 }
 
 function prepare() {
-  const before = getUpdate();
   settings();
   ytDlp();
-  if (packages() && website()) {
-    if (before) say("Updated to the newest version.");
-    return;
-  }
+  return packages() && website();
+}
+
+/** Runs this file again, so that after an update the new one does the work. */
+const again = (what) => spawnSync(process.execPath, [fileURLToPath(import.meta.url), what], { stdio: "inherit", env: { ...process.env, RANKFLOW_UPDATED: "1" } }).status === 0;
+
+/** Returns true if a new version came in and everything is ready. */
+function update() {
+  const before = process.env.RANKFLOW_UPDATED ? null : getUpdate();
+  if (!before) return false;
+  if (again("prepare")) { say("Updated to the newest version."); return true; }
   // The new version does not work here: go back to the one that did
-  if (before && run("git", ["rev-parse", "HEAD"]) !== before) {
-    const bad = run("git", ["rev-parse", "HEAD"]);
-    say("The new version has a problem. Going back to the one before.");
-    if (run("git", ["reset", "--keep", "--quiet", before])) {
-      note({ badVersion: bad });
-      if (packages() && website()) return;
-    }
-  }
-  stop("RankFlow could not be prepared. Check your internet connection and start it again.");
+  say("The new version has a problem. Going back to the one before.");
+  note({ badVersion: run("git", ["rev-parse", "HEAD"]) });
+  return !!run("git", ["reset", "--keep", "--quiet", before]) && again("prepare");
 }
 
 // ── Start ──
@@ -139,11 +140,12 @@ function prepare() {
 const answers = (page) => fetch(ADDRESS + page, { signal: AbortSignal.timeout(3000) }).then((r) => r.text(), () => null);
 const openBrowser = () => { if (!process.env.RANKFLOW_QUIET) spawn("cmd", ["/c", "start", "", ADDRESS], { windowsHide: true }); };
 
-async function start() {
+async function start(what) {
   const running = await answers("/api/store?names=plan");
   if (running?.startsWith("{")) { say("RankFlow is already open."); openBrowser(); return; }
   if (running !== null) stop(`Another program uses ${ADDRESS}. If that is the old RankFlow, close its window and start this one again.`);
-  prepare();
+  if (update()) { again(what); process.exit(); }
+  if (!prepare()) stop("RankFlow could not be prepared. Check your internet connection and start it again.");
   const server = spawn(process.execPath, [path.join(WEB, "node_modules", "next", "dist", "bin", "next"), "start", "-p", PORT, "-H", "localhost"], { cwd: WEB, stdio: ["ignore", "ignore", "inherit"] });
   server.on("exit", (code) => stop(`RankFlow stopped${code ? ` (${code})` : ""}.`));
   for (let i = 0; i < 120 && !(await answers("/")); i++) await new Promise((r) => setTimeout(r, 250));
@@ -164,9 +166,11 @@ function desktopIcon() {
   say(made ? "There is a RankFlow icon on your desktop now." : "No desktop icon could be made. Use Start-RankFlow.bat in the RankFlow folder.");
 }
 
-console.log("\n  RankFlow\n");
-await start();
-if (process.argv[2] === "setup") {
+const what = process.argv[2] || "start";
+if (what === "prepare") process.exit(prepare() ? 0 : 1);
+if (!process.env.RANKFLOW_UPDATED) console.log("\n  RankFlow\n");
+await start(what);
+if (what === "setup") {
   desktopIcon();
   console.log(`
   One last step, only once, for the save buttons:
