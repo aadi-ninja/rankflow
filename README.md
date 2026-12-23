@@ -78,4 +78,4 @@ Rankflow/
 
 2. **Chrome Extension** — Create a session, browse TikTok/YouTube/Instagram/Reddit/Facebook, and save clips with one click. The extension injects Save Clip buttons directly onto video cards and provides a Sort by Views toolbar.
 
-3. **Clip Downloader** — All sessions from the extension appear here. Search topics by name, download single clips, or click Download All to download a whole topic to your Downloads folder. Downloads need `yt-dlp` and `ffmpeg` installed.
+3. **Clip Downloader** — All sessions from the extension appear here. Search topics by name, download single clips, or click Download All to download a whole topic at once, saved in order to your Downloads folder. Downloads need `yt-dlp` and `ffmpeg` installed.

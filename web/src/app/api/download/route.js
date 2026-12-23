@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { spawn } from "child_process";
-import { createReadStream, existsSync } from "fs";
-import { mkdtemp, readdir, rm, stat } from "fs/promises";
+import { createReadStream, createWriteStream, existsSync } from "fs";
+import { copyFile, mkdtemp, readdir, rm, stat } from "fs/promises";
 import { tmpdir } from "os";
 import path from "path";
 import { Readable } from "stream";
+import { pipeline } from "stream/promises";
 import { detectPlatform } from "@/lib/platforms";
 
 const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
@@ -18,69 +19,147 @@ const FORMAT = "bv*[vcodec^=avc1]+ba[acodec^=mp4a]/b[ext=mp4]/bv*+ba/b";
 // puzzle, so it is tried first. The normal way is the fallback.
 const FAST_YOUTUBE = ["--extractor-args", "youtube:player_client=visionos"];
 
-// Download id (made up by the page) -> percent, for the progress on the button.
-// Kept on globalThis, because Next.js may load this file more than once.
-const progress = (globalThis.rankflowProgress ??= new Map());
+const HANDLERS = {
+  TikTok: handleTikTok,
+  Instagram: handleInstagram,
+  Reddit: handleReddit,
+  YouTube: handleYouTube,
+  Facebook: downloadWithYtDlp,
+};
+
+// How many downloads run at once, and the pause between two starts. TikWM allows
+// one request per second. Instagram uses the login in cookies.txt, and too many
+// requests at once could get that account blocked.
+const LANES = {
+  TikTok: { max: 8, gapMs: 1200 },
+  Instagram: { max: 1, gapMs: 1000 },
+  other: { max: 8, gapMs: 0 },
+};
+
+const KEEP_FILES_MS = 30 * 60 * 1000; // for finished clips nobody picked up
+
+// Kept on globalThis, because Next.js may load this file more than once
+const { jobs, lanes } = (globalThis.rankflowDownloads ??= { jobs: new Map(), lanes: new Map() });
 
 /**
- * Downloads a video from a social media link and returns it as a file.
+ * Downloads run on the server, so a page can start many at the same time
+ * (a browser only allows about 6 open requests per website).
  *
- * TikTok:    TikWM API, then yt-dlp.
- * Instagram: yt-dlp (with cookies.txt if present, then without), then instagram-url-direct.
- * Reddit:    yt-dlp on the post, then on the video address saved behind the "#".
- * YouTube:   yt-dlp the fast way, then the normal way.
- * Facebook:  yt-dlp.
- *
- * With ?progress=ID instead of a link, returns how far that download is.
+ * POST { id, url }        starts a download. The page makes up the id.
+ * GET  ?progress=ID,ID    { ID: { state, percent, error } }
+ *                         state: waiting, running, ready or failed
+ * GET  ?file=ID           the finished video. Can be fetched once.
  */
-export async function GET(request) {
-  const { searchParams } = new URL(request.url);
-  if (searchParams.has("progress")) {
-    return NextResponse.json({ percent: progress.get(searchParams.get("progress")) ?? null });
+export async function POST(request) {
+  const { id, url } = await request.json().catch(() => ({}));
+  if (!/^[\w-]{8,64}$/.test(id || "") || jobs.has(id)) {
+    return NextResponse.json({ error: "Missing or repeated id" }, { status: 400 });
   }
-
-  const videoUrl = searchParams.get("url");
-  if (!videoUrl) {
-    return NextResponse.json({ error: "Missing url parameter" }, { status: 400 });
-  }
-
-  const handlers = {
-    TikTok: handleTikTok,
-    Instagram: handleInstagram,
-    Reddit: handleReddit,
-    YouTube: handleYouTube,
-    Facebook: downloadWithYtDlp,
-  };
-  const handler = handlers[detectPlatform(videoUrl)];
-  if (!handler) {
+  const platform = detectPlatform(url);
+  if (!platform) {
     return NextResponse.json({ error: "Unsupported URL" }, { status: 400 });
   }
 
-  const id = searchParams.get("id");
-  const onProgress = (percent) => { if (id) progress.set(id, percent); };
+  const job = { state: "waiting", percent: null, error: null, file: null };
+  jobs.set(id, job);
+  enqueue(LANES[platform] ? platform : "other", () => runJob(id, job, platform, url));
+  return NextResponse.json({ ok: true });
+}
+
+export async function GET(request) {
+  const { searchParams } = new URL(request.url);
+
+  if (searchParams.has("progress")) {
+    const ids = searchParams.get("progress").split(",");
+    return NextResponse.json(Object.fromEntries(
+      ids.map((id) => {
+        const job = jobs.get(id);
+        return [id, job ? { state: job.state, percent: job.percent, error: job.error } : null];
+      })
+    ));
+  }
+
+  const id = searchParams.get("file");
+  const job = jobs.get(id);
+  if (job?.state !== "ready") {
+    return NextResponse.json({ error: "This download is not ready" }, { status: 404 });
+  }
+  jobs.delete(id);
+  const { size } = await stat(job.file);
+  const stream = createReadStream(job.file);
+  stream.on("close", () => removeFolderOf(job.file)); // sent completely, or the page went away
+  return new NextResponse(Readable.toWeb(stream), {
+    headers: {
+      "Content-Type": "video/mp4",
+      "Content-Disposition": 'attachment; filename="clip.mp4"',
+      "Content-Length": String(size),
+    },
+  });
+}
+
+async function runJob(id, job, platform, url) {
+  job.state = "running";
   try {
-    return await handler(videoUrl, { signal: request.signal, onProgress });
+    job.file = await HANDLERS[platform](url, { onProgress: (percent) => { job.percent = percent; } });
+    job.state = "ready";
   } catch (err) {
     console.error("[Download API] Error:", err.message);
-    return NextResponse.json({ error: err.message }, { status: 500 });
-  } finally {
-    progress.delete(id);
+    job.error = err.message;
+    job.state = "failed";
+  }
+  setTimeout(() => {
+    if (jobs.delete(id) && job.file) removeFolderOf(job.file);
+  }, KEEP_FILES_MS).unref();
+}
+
+// Runs the downloads of a lane in the order they came in
+function enqueue(name, work) {
+  if (!lanes.has(name)) lanes.set(name, { queue: [], running: 0, nextStart: 0, timer: null });
+  lanes.get(name).queue.push(work);
+  startNext(name);
+}
+
+function startNext(name) {
+  const lane = lanes.get(name);
+  const { max, gapMs } = LANES[name];
+  while (lane.queue.length && lane.running < max) {
+    const wait = lane.nextStart - Date.now();
+    if (wait > 0) {
+      lane.timer ??= setTimeout(() => { lane.timer = null; startNext(name); }, wait);
+      return;
+    }
+    lane.nextStart = Date.now() + gapMs;
+    lane.running++;
+    lane.queue.shift()().finally(() => { lane.running--; startNext(name); });
   }
 }
 
+// ── Sites ──
+// Each handler takes a link and returns the path of the downloaded file.
+//
+// TikTok:    TikWM API, then yt-dlp.
+// Instagram: yt-dlp (with cookies.txt if present, then without), then instagram-url-direct.
+// Reddit:    yt-dlp on the post, then on the video address saved behind the "#".
+// YouTube:   yt-dlp the fast way, then the normal way.
+// Facebook:  yt-dlp.
+
 // ── TikTok ──
 async function handleTikTok(videoUrl, options) {
-  try {
-    const apiRes = await fetch(
-      `https://www.tikwm.com/api/?url=${encodeURIComponent(videoUrl)}&hd=1`,
-      { headers: { "User-Agent": USER_AGENT, Accept: "application/json" }, signal: AbortSignal.timeout(20000) }
-    );
-    const json = await apiRes.json();
-    const playUrl = json.data?.hdplay || json.data?.play;
-    if (!playUrl) throw new Error("no play URL");
-    return await streamUrl(playUrl, "https://www.tikwm.com/");
-  } catch (e) {
-    console.warn("[Download] TikWM failed, trying yt-dlp:", e.message);
+  // TikWM sometimes refuses a request when several come in close together
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const apiRes = await fetch(
+        `https://www.tikwm.com/api/?url=${encodeURIComponent(videoUrl)}&hd=1`,
+        { headers: { "User-Agent": USER_AGENT, Accept: "application/json" }, signal: AbortSignal.timeout(20000) }
+      );
+      const json = await apiRes.json();
+      const playUrl = json.data?.hdplay || json.data?.play;
+      if (!playUrl) throw new Error(json.msg || "no play URL");
+      return await saveUrl(playUrl, "https://www.tikwm.com/", options);
+    } catch (e) {
+      console.warn(`[Download] TikWM attempt ${attempt} failed:`, e.message);
+      if (attempt < 3) await new Promise((r) => setTimeout(r, 1500 * attempt));
+    }
   }
   return downloadWithYtDlp(videoUrl, options);
 }
@@ -90,12 +169,11 @@ async function handleInstagram(videoUrl, options) {
   // Old cookies make Instagram return an empty answer, while public posts still
   // work without any, so try both.
   const cookies = path.join(process.cwd(), "cookies.txt");
-  for (const args of existsSync(cookies) ? [["--cookies", cookies], []] : [[]]) {
+  for (const cookieFile of existsSync(cookies) ? [cookies, null] : [null]) {
     try {
-      return await downloadWithYtDlp(videoUrl, { ...options, args });
+      return await downloadWithYtDlp(videoUrl, { ...options, cookieFile });
     } catch (e) {
-      if (options.signal?.aborted) throw e;
-      console.warn(`[Download] yt-dlp failed for Instagram (${args.length ? "with" : "no"} cookies):`, e.message);
+      console.warn(`[Download] yt-dlp failed for Instagram (${cookieFile ? "with" : "no"} cookies):`, e.message);
     }
   }
 
@@ -103,7 +181,7 @@ async function handleInstagram(videoUrl, options) {
     const { instagramGetUrl } = await import("instagram-url-direct");
     const result = await instagramGetUrl(videoUrl);
     if (!result?.url_list?.length) throw new Error("no URLs");
-    return await streamUrl(result.url_list[0], "https://www.instagram.com/");
+    return await saveUrl(result.url_list[0], "https://www.instagram.com/", options);
   } catch (e) {
     console.error("[Download] instagram-url-direct failed:", e.message);
     throw new Error("Instagram did not give out this video. It may be private or need a login.");
@@ -115,7 +193,7 @@ async function handleYouTube(videoUrl, options) {
   try {
     return await downloadWithYtDlp(videoUrl, { ...options, args: FAST_YOUTUBE });
   } catch (e) {
-    if (options.signal?.aborted || e.timedOut) throw e;
+    if (e.timedOut) throw e;
     console.warn("[Download] Fast YouTube download failed, trying the normal way:", e.message);
     return downloadWithYtDlp(videoUrl, options);
   }
@@ -128,18 +206,22 @@ async function handleReddit(videoUrl, options) {
     return await downloadWithYtDlp(postUrl, options);
   } catch (e) {
     const id = direct?.match(/^v\.redd\.it\/(\w+)$/)?.[1];
-    if (!id || options.signal?.aborted) throw e;
+    if (!id) throw e;
     console.warn("[Download] Reddit post failed, trying the video address:", e.message);
     return downloadWithYtDlp(`https://v.redd.it/${id}/DASHPlaylist.mpd`, options);
   }
 }
 
 // ── yt-dlp ──
-async function downloadWithYtDlp(videoUrl, { signal, onProgress, args = [] } = {}) {
-  const dir = await mkdtemp(path.join(tmpdir(), "rankflow-"));
-  const cleanUp = () => rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
-
+async function downloadWithYtDlp(videoUrl, { onProgress, cookieFile, args = [] } = {}) {
+  const dir = await makeFolder();
   try {
+    if (cookieFile) {
+      // yt-dlp writes to its cookie file, so downloads must not share one
+      const copy = path.join(dir, "cookies.txt");
+      await copyFile(cookieFile, copy);
+      args = [...args, "--cookies", copy];
+    }
     await runYtDlp(
       [
         "--no-update", "--no-warnings", "--quiet", "--no-playlist",
@@ -149,24 +231,21 @@ async function downloadWithYtDlp(videoUrl, { signal, onProgress, args = [] } = {
         "-o", path.join(dir, "clip.%(ext)s"),
         "--", videoUrl,
       ],
-      { signal, onProgress }
+      onProgress
     );
+    if (cookieFile) await rm(path.join(dir, "cookies.txt"), { force: true });
+
     const name = (await readdir(dir)).find((f) => /^clip\.\w+$/.test(f));
     if (!name) throw new Error("No video was found at this link.");
-
-    const file = path.join(dir, name);
-    const { size } = await stat(file);
-    const stream = createReadStream(file);
-    stream.on("close", cleanUp); // sent completely, or the browser went away
-    return videoResponse(Readable.toWeb(stream), size);
+    return path.join(dir, name);
   } catch (err) {
-    await cleanUp();
+    await removeFolder(dir);
     throw err;
   }
 }
 
 // Arguments go in as a list, never through a shell, so a link cannot run commands
-function runYtDlp(args, { signal, onProgress }) {
+function runYtDlp(args, onProgress) {
   return new Promise((resolve, reject) => {
     const child = spawn("yt-dlp", args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     let stderr = "";
@@ -178,7 +257,6 @@ function runYtDlp(args, { signal, onProgress }) {
       else child.kill("SIGKILL");
     };
     const timer = setTimeout(() => { timedOut = true; stop(); }, DOWNLOAD_TIMEOUT_MS);
-    signal?.addEventListener("abort", stop, { once: true });
 
     // Picture and sound come one after the other. The picture is nearly all of
     // the size, so the percentage only ever goes up.
@@ -194,7 +272,6 @@ function runYtDlp(args, { signal, onProgress }) {
     });
     child.on("close", (code) => {
       clearTimeout(timer);
-      signal?.removeEventListener("abort", stop);
       if (code === 0) return resolve();
       if (timedOut) return reject(Object.assign(new Error("The download took longer than 5 minutes."), { timedOut }));
       console.error("[Download] yt-dlp failed:", stderr.slice(-500));
@@ -211,21 +288,49 @@ function explain(stderr) {
   return "The video could not be downloaded.";
 }
 
-// ── Responses ──
-async function streamUrl(url, referer) {
-  const res = await fetch(url, { headers: { "User-Agent": USER_AGENT, Referer: referer } });
+// ── Files ──
+async function saveUrl(url, referer, { onProgress } = {}) {
+  const res = await fetch(url, {
+    headers: { "User-Agent": USER_AGENT, Referer: referer },
+    signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+  });
   const type = res.headers.get("content-type") || "";
   if (!res.ok || /text\/html|application\/json/.test(type)) {
     throw new Error(`no video in the response (${res.status})`);
   }
-  return videoResponse(res.body, res.headers.get("content-length"));
+
+  const total = Number(res.headers.get("content-length"));
+  let received = 0;
+  const dir = await makeFolder();
+  try {
+    const file = path.join(dir, "clip.mp4");
+    await pipeline(
+      Readable.fromWeb(res.body),
+      async function* (chunks) {
+        for await (const chunk of chunks) {
+          received += chunk.length;
+          if (total) onProgress?.(Math.floor((received / total) * 100));
+          yield chunk;
+        }
+      },
+      createWriteStream(file)
+    );
+    return file;
+  } catch (err) {
+    await removeFolder(dir);
+    throw err;
+  }
 }
 
-function videoResponse(body, size) {
-  const headers = {
-    "Content-Type": "video/mp4",
-    "Content-Disposition": 'attachment; filename="clip.mp4"',
-  };
-  if (size) headers["Content-Length"] = String(size);
-  return new NextResponse(body, { headers });
+// Every download gets a folder of its own in the system's temp folder
+function makeFolder() {
+  return mkdtemp(path.join(tmpdir(), "rankflow-"));
+}
+
+function removeFolder(dir) {
+  return rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
+}
+
+function removeFolderOf(file) {
+  return removeFolder(path.dirname(file));
 }
