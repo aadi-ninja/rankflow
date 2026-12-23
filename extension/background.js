@@ -38,6 +38,26 @@ async function supabaseRequest(table, { method = "GET", body, filters = "", sele
   }
 }
 
+/**
+ * After supabase-lock.sql the tables are closed for the extension, and it calls
+ * these functions with its secret Sync Key. Before that they do not exist
+ * (PGRST202), and "openWay" does the same thing with the open tables.
+ */
+async function call(name, args, openWay) {
+  const { syncKey } = await chrome.storage.local.get("syncKey");
+  if (!syncKey) throw new Error("Please add your Sync Key in the extension settings.");
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${name}`, {
+    method: "POST",
+    headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ p_key: syncKey, ...args }),
+  });
+  if (res.ok) return res.json();
+  const problem = await res.json().catch(() => ({}));
+  if (problem.code === "PGRST202") return openWay(syncKey);
+  if (problem.code === "22P02") throw new Error("This Sync Key is not right. Copy it again from Settings in RankFlow.");
+  throw new Error(problem.message || `RankFlow's database did not answer (${res.status}).`);
+}
+
 // ==========================
 // Session Management
 // ==========================
@@ -95,22 +115,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 });
 
 async function linkAccount(syncKey) {
-  // Update the settings table to mark the extension as synced
-  await supabaseRequest("settings", {
+  // Marks the extension as connected. The popup has just stored the key.
+  await call("ext_link", {}, () => supabaseRequest("settings", {
     method: "PATCH",
-    filters: `&id=eq.${syncKey}`,
+    filters: `&id=eq.${encodeURIComponent(syncKey)}`,
     body: { extension_synced: true },
-  });
+  }));
   return { success: true };
 }
 
 async function createSession(topicName) {
-  const { syncKey } = await chrome.storage.local.get("syncKey");
-  if (!syncKey) {
-    throw new Error("Please add your Sync Key in the extension settings.");
-  }
-
-  const data = await supabaseRequest("sessions", {
+  const data = await call("ext_start_session", { p_topic: topicName }, (syncKey) => supabaseRequest("sessions", {
     method: "POST",
     body: {
       topic_name: topicName,
@@ -118,7 +133,7 @@ async function createSession(topicName) {
       status: "active",
       created_at: new Date().toISOString(),
     },
-  });
+  }));
 
   const session = data[0];
   await chrome.storage.local.set({
@@ -138,11 +153,11 @@ async function endSession() {
   const { activeSession } = await chrome.storage.local.get("activeSession");
   if (!activeSession) return { error: "No active session" };
 
-  await supabaseRequest("sessions", {
+  await call("ext_end_session", { p_session: activeSession.id }, () => supabaseRequest("sessions", {
     method: "PATCH",
     filters: `&id=eq.${activeSession.id}`,
     body: { status: "ended" },
-  });
+  }));
 
   await chrome.storage.local.remove("activeSession");
   notifyContentScripts({ type: "SESSION_ENDED" });
@@ -158,7 +173,11 @@ async function saveClip(clip) {
   const { activeSession } = await chrome.storage.local.get("activeSession");
   if (!activeSession) throw new Error("No active session");
 
-  const data = await supabaseRequest("clips", {
+  const views = Math.min(clip.viewCount || 0, 2147483647); // largest number the column holds
+  const data = await call("ext_save_clip", {
+    p_session: activeSession.id, p_url: clip.url, p_title: clip.title, p_platform: clip.platform,
+    p_thumbnail: clip.thumbnailUrl || null, p_views: Math.round(views),
+  }, () => supabaseRequest("clips", {
     method: "POST",
     body: {
       session_id: activeSession.id,
@@ -166,10 +185,10 @@ async function saveClip(clip) {
       thumbnail_url: clip.thumbnailUrl || null,
       title: clip.title,
       platform: clip.platform,
-      view_count: Math.min(clip.viewCount || 0, 2147483647), // largest number the column holds
+      view_count: views,
       created_at: new Date().toISOString(),
     },
-  });
+  }));
 
   return data[0];
 }
@@ -178,10 +197,10 @@ async function deleteClip(clipId) {
   const { activeSession } = await chrome.storage.local.get("activeSession");
   if (!activeSession) throw new Error("No active session");
 
-  await supabaseRequest("clips", {
+  await call("ext_delete_clip", { p_clip: clipId }, () => supabaseRequest("clips", {
     method: "DELETE",
     filters: `&id=eq.${clipId}`
-  });
+  }));
 
   return { success: true };
 }
@@ -190,9 +209,9 @@ async function getRecentClips() {
   const { activeSession } = await chrome.storage.local.get("activeSession");
   if (!activeSession) return [];
 
-  const data = await supabaseRequest("clips", {
+  const data = await call("ext_recent_clips", { p_session: activeSession.id }, () => supabaseRequest("clips", {
     filters: `&session_id=eq.${activeSession.id}&order=created_at.desc&limit=5`
-  });
+  }));
 
   return data || [];
 }

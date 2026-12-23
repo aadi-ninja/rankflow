@@ -71,8 +71,7 @@ function packages() {
 function websiteVersion() {
   const files = [];
   const look = (folder) => readdirSync(folder, { withFileTypes: true }).forEach((f) => (f.isDirectory() ? look(path.join(folder, f.name)) : files.push(path.join(folder, f.name))));
-  look(path.join(WEB, "src"));
-  look(path.join(WEB, "public"));
+  for (const folder of ["src", "public"]) if (existsSync(path.join(WEB, folder))) look(path.join(WEB, folder));
   for (const name of ["package-lock.json", "next.config.mjs", "postcss.config.mjs", ".env.local"]) files.push(path.join(WEB, name));
   return hash(files.filter(existsSync).map((f) => path.relative(WEB, f) + hash(readFileSync(f))).sort().join());
 }

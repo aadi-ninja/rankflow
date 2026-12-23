@@ -18,10 +18,17 @@ export default function Settings({ active }) {
   useEffect(() => {
     if (!supabase || !active) return;
     let gone = false;
-    supabase.from("settings").select("*").eq("id", user.id).maybeSingle().then(({ data }) => {
-      // After the database is locked, the extension gets a key of its own
+    (async () => {
+      const mine = () => supabase.from("settings").select("*").eq("id", user.id).maybeSingle();
+      let { data, error } = await mine();
+      if (!data && !error) {
+        // First visit: this row holds the keys of this user
+        await supabase.from("settings").insert({ id: user.id, user_id: user.id });
+        ({ data } = await mine());
+      }
+      // After supabase-lock.sql the extension has a secret key of its own
       if (!gone) setSync({ key: data?.extension_key || user.id, linked: !!data?.extension_synced });
-    });
+    })();
     return () => { gone = true; };
   }, [user, active]);
 

@@ -1,31 +1,22 @@
-===================================================
-HOW TO USE RANKFLOW
-===================================================
+RANKFLOW
 
-Thanks for downloading RankFlow! This tool lets you scrape TikTok ideas 
-and mass-download video clips completely for free, using your own internet 
-so you bypass all API limits and IP blocks.
+START
+  Double-click the RankFlow icon on your desktop, or Start-RankFlow.bat.
+  Keep the black window open. Closing it stops RankFlow.
+  It looks for updates by itself every time it starts.
 
-REQUIREMENTS:
-1. You must have Node.js installed on your computer.
-   Download it here: https://nodejs.org/ (Get the "LTS" version)
+NEW PC
+  You only need the file Install-RankFlow.bat. Double-click it and follow
+  the text. It takes about 5 to 10 minutes, once.
 
-HOW TO START (WINDOWS):
-1. Double click the file named "Start-RankFlow.bat"
-2. Wait a minute for it to install everything.
-3. Your browser will automatically open to http://localhost:3000
-4. Keep the black terminal window open while you use the app!
+SAVE BUTTONS IN CHROME (once)
+  1. Open chrome://extensions
+  2. Turn on Developer mode, at the top right
+  3. Click Load unpacked and choose the "extension" folder inside RankFlow
+  4. Copy your Sync Key from Settings in RankFlow into the extension
 
-HOW TO START (MAC / LINUX):
-1. Open your Terminal.
-2. Type: cd /path/to/RankFlow/web
-3. Type: npm install
-4. Type: npm run dev
-5. Open your browser to http://localhost:3000
-
-TROUBLESHOOTING:
-- "npm is not recognized": You did not install Node.js. Install it and restart your PC.
-- Video downloads fail: Make sure you have python installed. YouTube/Instagram 
-  occasionally block downloads if you do too many at once. Wait a few hours.
-
-Enjoy!
+IF SOMETHING FAILS
+  - A download fails: close RankFlow and start it again. It gets the newest
+    video downloader once a day.
+  - "Another program uses localhost:3000": close the other RankFlow window.
+  - Instagram asks for a login: see "Instagram" in README.md.

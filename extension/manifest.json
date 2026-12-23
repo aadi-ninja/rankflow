@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "RankFlow — Clip Saver",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Save clips from TikTok, YouTube, Instagram, Reddit, and Facebook to your RankFlow sessions.",
   "permissions": [
     "storage",

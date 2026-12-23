@@ -1,81 +1,49 @@
 # RankFlow
 
-A two-part tool for ranking-niche YouTube Shorts creators: a **website** for finding trending topics and downloading clips, and a **Chrome extension** for saving clips while browsing.
+A tool for people who make ranking Shorts. It runs on your own PC and has two parts: a **website** (localhost:3000) and a **Chrome extension** with save buttons.
 
----
+New here? Read [README_FIRST.txt](README_FIRST.txt).
 
-## Quick Start
+## What it does
 
-### 1. Setup Supabase
+| Page | What it is for |
+|---|---|
+| **Today** | Five topics to make today, and which watched channels have a hit |
+| **Discover** | New channels with big views, the fastest videos, hot topics, top channels |
+| **Clip Finder** | Paste ranking videos. It cuts them into clips, joins the ones that repeat, and opens each in Google Lens |
+| **Library** | Clips saved with the extension, one by one or all of a topic in order |
+| **Channels** | Your channels and your rivals, what works and the biggest hits |
+| **Plan** | Which topic goes on which channel and when, with a warning for repeats |
 
-1. Create a free project at [supabase.com](https://supabase.com)
-2. Go to the **SQL Editor** and run the contents of `supabase-schema.sql` (already have a database? run `supabase-migration-platforms.sql` to allow Reddit and Facebook clips)
-3. Copy your project URL and anon key from **Settings → API**
+Click any topic to see who made it, whether you made it before, and to copy a title request for Claude.
 
-### 2. Setup the Website
+## Costs
 
-```bash
-cd web
-cp .env.local.example .env.local   # or edit .env.local directly
-# Fill in your Supabase URL and anon key
-npm install
-npm run dev
+- **YouTube key** (needed for Today, Discover and Channels): free, 10,000 points a day. A new list for Today costs about 800 points. Results are saved, so opening a page again costs nothing.
+- **Google Vision key** (optional, for finding sources by itself): the first 1,000 searches a month are free, then about $3.50 per 1,000.
+
+## Where things are kept
+
+- Topics and clips: in the Supabase database.
+- Channels, plan, searches and split videos: in `web/data` on this PC. Up to 60 split videos are kept.
+- `tools/yt-dlp`: RankFlow's own video downloader, updated once a day when RankFlow starts.
+
+## Instagram
+
+Some Instagram videos need a login. Save your cookies as `web/cookies.txt`. This file is like a password: never share it. Git leaves it out.
+
+## For developers
+
+```
+Install-RankFlow.bat     the one file a new user needs
+Start-RankFlow.bat       starts and updates RankFlow
+scripts/rankflow.mjs     what both of them do
+web/src                  the website (Next.js)
+web/engine               splitting and comparing videos, in the background
+extension                the Chrome extension
+supabase-schema.sql      a new database
+supabase-lock.sql        closes the database, so users only reach their own things
+supabase-unlock.sql      undoes that
 ```
 
-Open [http://localhost:3000](http://localhost:3000)
-
-### 3. Setup the Extension
-
-1. Open `extension/background.js` and replace `YOUR_SUPABASE_URL` and `YOUR_SUPABASE_ANON_KEY` with your actual values
-2. Add icon images (16×16, 48×48, 128×128 PNG) to `extension/icons/`
-3. Open Chrome → `chrome://extensions` → Enable **Developer mode**
-4. Click **Load unpacked** → select the `extension/` folder
-
----
-
-## Project Structure
-
-```
-Rankflow/
-├── web/                          # Next.js website
-│   ├── src/
-│   │   ├── app/
-│   │   │   ├── page.js           # Main page (server wrapper)
-│   │   │   ├── layout.js         # Root layout with Inter font
-│   │   │   ├── globals.css       # Design system + animations
-│   │   │   └── api/download/     # Video download proxy
-│   │   ├── components/
-│   │   │   ├── HomePage.js       # Tab navigation (client)
-│   │   │   ├── IdeaFinder.js     # YouTube API search + trends
-│   │   │   └── ClipDownloader.js # Session list + downloads
-│   │   └── lib/
-│   │       └── supabase.js       # Supabase client
-│   └── .env.local                # Environment variables
-│
-├── extension/                    # Chrome Extension (Manifest V3)
-│   ├── manifest.json
-│   ├── background.js             # Session + clip management
-│   ├── popup.html / popup.js     # Extension popup UI
-│   ├── content-shared.js         # Shared by YouTube, Reddit and Facebook
-│   ├── content-youtube.js        # YouTube content script
-│   ├── content-tiktok.js         # TikTok content script
-│   ├── content-instagram.js      # Instagram content script
-│   ├── content-reddit.js         # Reddit content script
-│   ├── content-facebook.js       # Facebook content script
-│   ├── content-facebook-page.js  # Reads Facebook video IDs in the page
-│   ├── content-styles.css        # Shared injected styles
-│   └── icons/                    # Extension icons
-│
-├── supabase-schema.sql           # Database setup script
-└── supabase-migration-platforms.sql # Allows Reddit and Facebook in an existing database
-```
-
----
-
-## How It Works
-
-1. **Idea Finder** — Paste your YouTube Data API key, pick a time filter, and find viral ranking topics. Videos are filtered by view thresholds and sorted by View Velocity (views per hour). Topics shared by 2+ channels are flagged as Trend Waves.
-
-2. **Chrome Extension** — Create a session, browse TikTok/YouTube/Instagram/Reddit/Facebook, and save clips with one click. The extension injects Save Clip buttons directly onto video cards and provides a Sort by Views toolbar.
-
-3. **Clip Downloader** — All sessions from the extension appear here. Search topics by name, download single clips, or click Download All to download a whole topic at once, saved in order to your Downloads folder. Downloads need `yt-dlp` and `ffmpeg` installed.
+`cd web && npm run dev` starts it with live changes.
