@@ -27,6 +27,9 @@ async function supabaseRequest(table, { method = "GET", body, filters = "", sele
 
   if (!res.ok) {
     const text = await res.text();
+    if (text.includes("clips_platform_check")) {
+      throw new Error("Database update needed (supabase-migration-platforms.sql)");
+    }
     throw new Error(`Supabase ${method} ${table} failed: ${text}`);
   }
 
@@ -163,7 +166,7 @@ async function saveClip(clip) {
       thumbnail_url: clip.thumbnailUrl || null,
       title: clip.title,
       platform: clip.platform,
-      view_count: clip.viewCount || 0,
+      view_count: Math.min(clip.viewCount || 0, 2147483647), // largest number the column holds
       created_at: new Date().toISOString(),
     },
   });
@@ -201,7 +204,9 @@ function notifyContentScripts(message) {
         tab.url &&
         (tab.url.includes("tiktok.com") ||
           tab.url.includes("youtube.com") ||
-          tab.url.includes("instagram.com"))
+          tab.url.includes("instagram.com") ||
+          tab.url.includes("reddit.com") ||
+          tab.url.includes("facebook.com"))
       ) {
         chrome.tabs.sendMessage(tab.id, message).catch(() => { });
       }

@@ -1,6 +1,6 @@
 /* ==========================
    RankFlow Content Script Styles
-   Injected onto TikTok, YouTube, and Instagram
+   Injected onto TikTok, YouTube, Instagram, Reddit, and Facebook
    ========================== */
 
 .rf-save-btn {
@@ -36,6 +36,44 @@
 
 .rf-save-btn.rf-saved:hover {
   transform: none;
+}
+
+/* YouTube, Reddit and Facebook buttons: click again to remove the clip */
+.rf-save-btn.rf-card-btn {
+  margin: 8px 0;
+  width: fit-content;
+  position: relative;
+}
+
+.rf-save-btn.rf-card-btn.rf-saved {
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.rf-save-btn.rf-over-video {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  margin: 0;
+}
+
+.rf-float-save {
+  position: fixed;
+  bottom: 80px;
+  left: 24px;
+  z-index: 2147483000;
+  padding: 12px 22px;
+  background: linear-gradient(135deg, #6C5CE7, #4A3ABF);
+  color: #fff;
+  font: 700 14px 'Segoe UI', system-ui, sans-serif;
+  border: none;
+  border-radius: 14px;
+  cursor: pointer;
+  box-shadow: 0 6px 25px rgba(108, 92, 231, 0.5);
+}
+
+.rf-float-save.rf-saved {
+  background: linear-gradient(135deg, #00CEC9, #00B894);
 }
 
 /* Floating toolbar at bottom of search pages */

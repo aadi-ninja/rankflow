@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS clips (
   video_url TEXT NOT NULL,
   thumbnail_url TEXT,
   title TEXT,
-  platform TEXT NOT NULL CHECK (platform IN ('YouTube', 'TikTok', 'Instagram')),
+  platform TEXT NOT NULL CHECK (platform IN ('YouTube', 'TikTok', 'Instagram', 'Reddit', 'Facebook')),
   view_count INTEGER DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );

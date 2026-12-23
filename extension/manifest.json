@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "RankFlow — Clip Saver",
-  "version": "1.0.0",
-  "description": "Save clips from TikTok, YouTube, and Instagram to your RankFlow sessions.",
+  "version": "1.1.1",
+  "description": "Save clips from TikTok, YouTube, Instagram, Reddit, and Facebook to your RankFlow sessions.",
   "permissions": [
     "storage",
     "activeTab"
@@ -11,6 +11,8 @@
     "https://*.tiktok.com/*",
     "https://*.youtube.com/*",
     "https://*.instagram.com/*",
+    "https://*.reddit.com/*",
+    "https://*.facebook.com/*",
     "https://*.supabase.co/*"
   ],
   "background": {
@@ -33,7 +35,7 @@
     },
     {
       "matches": ["https://www.youtube.com/*"],
-      "js": ["content-youtube.js"],
+      "js": ["content-shared.js", "content-youtube.js"],
       "css": ["content-styles.css"],
       "run_at": "document_idle"
     },
@@ -41,6 +43,24 @@
       "matches": ["https://www.instagram.com/*"],
       "js": ["content-instagram.js"],
       "css": ["content-styles.css"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://www.reddit.com/*", "https://old.reddit.com/*"],
+      "js": ["content-shared.js", "content-reddit.js"],
+      "css": ["content-styles.css"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://www.facebook.com/*", "https://web.facebook.com/*"],
+      "js": ["content-shared.js", "content-facebook.js"],
+      "css": ["content-styles.css"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://www.facebook.com/*", "https://web.facebook.com/*"],
+      "js": ["content-facebook-page.js"],
+      "world": "MAIN",
       "run_at": "document_idle"
     }
   ],

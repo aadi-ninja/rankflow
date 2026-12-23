@@ -9,7 +9,7 @@ A two-part tool for ranking-niche YouTube Shorts creators: a **website** for fin
 ### 1. Setup Supabase
 
 1. Create a free project at [supabase.com](https://supabase.com)
-2. Go to the **SQL Editor** and run the contents of `supabase-schema.sql`
+2. Go to the **SQL Editor** and run the contents of `supabase-schema.sql` (already have a database? run `supabase-migration-platforms.sql` to allow Reddit and Facebook clips)
 3. Copy your project URL and anon key from **Settings → API**
 
 ### 2. Setup the Website
@@ -56,13 +56,18 @@ Rankflow/
 │   ├── manifest.json
 │   ├── background.js             # Session + clip management
 │   ├── popup.html / popup.js     # Extension popup UI
+│   ├── content-shared.js         # Shared by YouTube, Reddit and Facebook
 │   ├── content-youtube.js        # YouTube content script
 │   ├── content-tiktok.js         # TikTok content script
 │   ├── content-instagram.js      # Instagram content script
+│   ├── content-reddit.js         # Reddit content script
+│   ├── content-facebook.js       # Facebook content script
+│   ├── content-facebook-page.js  # Reads Facebook video IDs in the page
 │   ├── content-styles.css        # Shared injected styles
 │   └── icons/                    # Extension icons
 │
-└── supabase-schema.sql           # Database setup script
+├── supabase-schema.sql           # Database setup script
+└── supabase-migration-platforms.sql # Allows Reddit and Facebook in an existing database
 ```
 
 ---
@@ -71,6 +76,6 @@ Rankflow/
 
 1. **Idea Finder** — Paste your YouTube Data API key, pick a time filter, and find viral ranking topics. Videos are filtered by view thresholds and sorted by View Velocity (views per hour). Topics shared by 2+ channels are flagged as Trend Waves.
 
-2. **Chrome Extension** — Create a session, browse TikTok/YouTube/Instagram, and save clips with one click. The extension injects Save Clip buttons directly onto video cards and provides a Sort by Views toolbar.
+2. **Chrome Extension** — Create a session, browse TikTok/YouTube/Instagram/Reddit/Facebook, and save clips with one click. The extension injects Save Clip buttons directly onto video cards and provides a Sort by Views toolbar.
 
-3. **Clip Downloader** — All sessions from the extension appear here. Click Download All to download clips sequentially to your Downloads folder.
+3. **Clip Downloader** — All sessions from the extension appear here. Search topics by name, download single clips, or click Download All to download a whole topic to your Downloads folder. Downloads need `yt-dlp` and `ffmpeg` installed.

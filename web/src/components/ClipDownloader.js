@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/AuthProvider";
 
@@ -27,7 +27,43 @@ function platformTag(platform) {
     return <span className="tag tag-youtube">YouTube</span>;
   if (p.includes("instagram"))
     return <span className="tag tag-instagram">Instagram</span>;
+  if (p.includes("reddit"))
+    return <span className="tag tag-reddit">Reddit</span>;
+  if (p.includes("facebook"))
+    return <span className="tag tag-facebook">Facebook</span>;
   return <span className="tag">{platform}</span>;
+}
+
+// What the saved number means on each platform
+function countLabel(platform) {
+  const p = platform?.toLowerCase() || "";
+  if (p.includes("instagram")) return "likes";
+  if (p.includes("reddit")) return "upvotes";
+  return "views";
+}
+
+// Every typed word has to appear in the topic name, in any order
+function matchesTopic(session, query) {
+  const name = (session.topic_name || "").toLowerCase();
+  return query.toLowerCase().split(/\s+/).filter(Boolean).every((word) => name.includes(word));
+}
+
+// How many search results open by themselves
+const AUTO_OPEN = 5;
+
+async function saveClipToDisk(clip, filename) {
+  const res = await fetch(`/api/download?url=${encodeURIComponent(clip.video_url)}`);
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.error || `Download failed (HTTP ${res.status})`);
+  }
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(await res.blob());
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
 }
 
 function sanitizeName(str) {
@@ -41,7 +77,10 @@ function sanitizeName(str) {
 function Thumbnail({ url, platform }) {
   const [error, setError] = useState(false);
 
-  if (!url || error) {
+  // Proxy TikTok/Instagram thumbnails to avoid expired CDN signatures (403s)
+  const imgSrc = url && !error ? getProxiedUrl(url, platform) : null;
+
+  if (!imgSrc) {
     return (
       <div className="w-16 h-24 rounded flex-shrink-0 bg-[var(--color-surface-lighter)] flex items-center justify-center shadow-inner">
         <span className="text-xl opacity-30">{platform?.toLowerCase().includes("youtube") ? "▶️" : "🎬"}</span>
@@ -52,7 +91,7 @@ function Thumbnail({ url, platform }) {
   return (
     <div className="w-16 h-24 rounded overflow-hidden flex-shrink-0 bg-black flex items-center justify-center relative shadow-md">
       <img
-        src={url}
+        src={imgSrc}
         alt="thumb"
         referrerPolicy="no-referrer"
         className="w-full h-full object-cover opacity-90 transition-opacity duration-300"
@@ -62,10 +101,24 @@ function Thumbnail({ url, platform }) {
   );
 }
 
+function getProxiedUrl(url, platform) {
+  if (!url) return null;
+  if (url.startsWith("data:")) return url;
+  const p = (platform || "").toLowerCase();
+  // These sites often refuse to show their images on other websites
+  if (p.includes("tiktok") || p.includes("instagram") || url.includes("tiktokcdn") || url.includes("cdninstagram") || /fbcdn\.net|redd\.it|redditmedia\.com/.test(url)) {
+    return `/api/thumbnail?url=${encodeURIComponent(url)}`;
+  }
+  return url;
+}
+
 export default function ClipDownloader() {
   const { user } = useAuth();
   const [sessions, setSessions] = useState([]);
-  const [expandedId, setExpandedId] = useState(null);
+  const [query, setQuery] = useState("");
+  const [expandedIds, setExpandedIds] = useState([]);
+  const [clipStatus, setClipStatus] = useState({}); // clip id -> { state: "busy" | "done" | "failed", message }
+  const searchTimer = useRef(null);
   const [clips, setClips] = useState({});
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(null);
@@ -95,32 +148,70 @@ export default function ClipDownloader() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => {
     fetchSessions();
   }, [fetchSessions]);
 
-  async function toggleExpand(sessionId) {
-    if (expandedId === sessionId) {
-      setExpandedId(null);
+  async function loadClips(sessionId) {
+    try {
+      const { data, error: fetchError } = await supabase
+        .from("clips")
+        .select("*")
+        .eq("session_id", sessionId)
+        .order("created_at", { ascending: true });
+
+      if (fetchError) throw fetchError;
+      setClips((prev) => ({ ...prev, [sessionId]: data || [] }));
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  function toggleExpand(sessionId) {
+    if (expandedIds.includes(sessionId)) {
+      setExpandedIds(expandedIds.filter((id) => id !== sessionId));
       return;
     }
-    setExpandedId(sessionId);
+    setExpandedIds([...expandedIds, sessionId]);
+    if (!clips[sessionId]) loadClips(sessionId);
+  }
 
-    if (!clips[sessionId]) {
-      try {
-        const { data, error: fetchError } = await supabase
-          .from("clips")
-          .select("*")
-          .eq("session_id", sessionId)
-          .order("created_at", { ascending: true });
-
-        if (fetchError) throw fetchError;
-        setClips((prev) => ({ ...prev, [sessionId]: data || [] }));
-      } catch (err) {
-        setError(err.message);
+  // Filters while typing, then opens the first matches so their videos show up
+  function handleSearch(value) {
+    setQuery(value);
+    clearTimeout(searchTimer.current);
+    if (!value.trim()) {
+      setExpandedIds([]);
+      return;
+    }
+    searchTimer.current = setTimeout(async () => {
+      const ids = sessions.filter((s) => matchesTopic(s, value)).slice(0, AUTO_OPEN).map((s) => s.id);
+      setExpandedIds(ids);
+      for (const id of ids) {
+        if (!clips[id]) await loadClips(id);
       }
+    }, 350);
+  }
+
+  function refresh() {
+    setClips({});
+    setExpandedIds([]);
+    setQuery("");
+    fetchSessions();
+  }
+
+  async function downloadClip(session, clip, index) {
+    setClipStatus((prev) => ({ ...prev, [clip.id]: { state: "busy" } }));
+    try {
+      const num = String(index + 1).padStart(2, "0");
+      await saveClipToDisk(clip, `clip_${num}_${sanitizeName(session.topic_name)}.mp4`);
+      setClipStatus((prev) => ({ ...prev, [clip.id]: { state: "done" } }));
+      return true;
+    } catch (err) {
+      setClipStatus((prev) => ({ ...prev, [clip.id]: { state: "failed", message: err.message } }));
+      return false;
     }
   }
 
@@ -130,55 +221,11 @@ export default function ClipDownloader() {
 
     setDownloading(session.id);
     setNotification(null);
-    const topicSlug = sanitizeName(session.topic_name);
     let successCount = 0;
-    let failCount = 0;
 
     for (let i = 0; i < sessionClips.length; i++) {
-      const clip = sessionClips[i];
-      const num = String(i + 1).padStart(2, "0");
       setDownloadProgress({ current: i + 1, total: sessionClips.length });
-
-      try {
-        // Attempt direct download via the API proxy route
-        const res = await fetch(
-          `/api/download?url=${encodeURIComponent(clip.video_url)}`
-        );
-        if (res.ok) {
-          const contentType = res.headers.get("content-type") || "";
-          if (contentType.includes("application/json")) {
-            // Server returned an error as JSON
-            const err = await res.json();
-            console.error(`[Clip ${num}] Server error:`, err.error);
-            window.open(clip.video_url, "_blank");
-            failCount++;
-          } else {
-            const blob = await res.blob();
-            const a = document.createElement("a");
-            a.href = URL.createObjectURL(blob);
-            a.download = `clip_${num}_${topicSlug}.mp4`;
-            document.body.appendChild(a);
-            a.click();
-            URL.revokeObjectURL(a.href);
-            a.remove();
-            successCount++;
-          }
-        } else {
-          // Log the actual error from the server
-          try {
-            const errData = await res.json();
-            console.error(`[Clip ${num}] Download failed:`, errData.error);
-          } catch {
-            console.error(`[Clip ${num}] Download failed: HTTP ${res.status}`);
-          }
-          window.open(clip.video_url, "_blank");
-          failCount++;
-        }
-      } catch (fetchErr) {
-        console.error(`[Clip ${num}] Fetch error:`, fetchErr.message);
-        window.open(clip.video_url, "_blank");
-        failCount++;
-      }
+      if (await downloadClip(session, sessionClips[i], i)) successCount++;
 
       // Delay between downloads to avoid browser blocking
       if (i < sessionClips.length - 1) {
@@ -189,16 +236,18 @@ export default function ClipDownloader() {
     setDownloading(null);
     setDownloadProgress({ current: 0, total: 0 });
 
-    // Show completion notification
+    const failCount = sessionClips.length - successCount;
     if (failCount === 0) {
       setNotification({ type: "success", message: `✅ All ${successCount} clips downloaded successfully!` });
     } else {
-      setNotification({ type: "partial", message: `📥 ${successCount} clips downloaded, ${failCount} opened in browser (login-required or unavailable).` });
+      setNotification({ type: "partial", message: `📥 ${successCount} clips downloaded, ${failCount} failed. The reason is shown on each failed clip.` });
     }
 
     // Auto-dismiss after 8 seconds
     setTimeout(() => setNotification(null), 8000);
   }
+
+  const visibleSessions = sessions.filter((s) => matchesTopic(s, query));
 
   if (loading) {
     return (
@@ -238,10 +287,36 @@ export default function ClipDownloader() {
               </p>
             </div>
           </div>
-          <button onClick={fetchSessions} className="btn-secondary text-xs">
+          <button onClick={refresh} className="btn-secondary text-xs">
             ↻ Refresh
           </button>
         </div>
+
+        <div className="relative mt-5">
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => handleSearch(e.target.value)}
+            placeholder="Search your topics by name..."
+            aria-label="Search topics"
+            className="input"
+            style={{ paddingRight: "2.5rem" }}
+          />
+          {query && (
+            <button
+              onClick={() => handleSearch("")}
+              aria-label="Clear search"
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)] hover:text-white cursor-pointer"
+            >
+              ✕
+            </button>
+          )}
+        </div>
+        {query.trim() && (
+          <p className="text-xs text-[var(--color-text-muted)] mt-2">
+            {visibleSessions.length} of {sessions.length} topics match
+          </p>
+        )}
       </div>
 
       {error && (
@@ -279,10 +354,17 @@ export default function ClipDownloader() {
             here.
           </p>
         </div>
+      ) : visibleSessions.length === 0 ? (
+        <div className="glass rounded-2xl p-12 text-center">
+          <div className="text-5xl mb-4">🔎</div>
+          <h3 className="text-lg font-bold mb-2">No topic matches &quot;{query.trim()}&quot;</h3>
+          <p className="text-[var(--color-text-muted)] text-sm">Try fewer or different words.</p>
+        </div>
       ) : (
         <div className="space-y-3">
-          {sessions.map((session, i) => {
-            const isExpanded = expandedId === session.id;
+          {visibleSessions.map((session, i) => {
+            const isExpanded = expandedIds.includes(session.id);
+            const isLoaded = !!clips[session.id];
             const sessionClips = clips[session.id] || [];
             const clipCount =
               session.clips?.[0]?.count || sessionClips.length || 0;
@@ -292,7 +374,7 @@ export default function ClipDownloader() {
               <div
                 key={session.id}
                 className="glass rounded-xl overflow-hidden card-hover stagger-item"
-                style={{ animationDelay: `${i * 0.06}s` }}
+                style={{ animationDelay: `${Math.min(i, 10) * 0.06}s` }}
               >
                 {/* Session Row */}
                 <button
@@ -337,7 +419,7 @@ export default function ClipDownloader() {
                       <button
                         onClick={() => downloadAll(session)}
                         disabled={
-                          isDownloading || !sessionClips.length
+                          downloading !== null || !sessionClips.length
                         }
                         className="btn-primary text-sm flex items-center gap-2"
                       >
@@ -348,7 +430,7 @@ export default function ClipDownloader() {
                             {downloadProgress.total}...
                           </>
                         ) : (
-                          <>📥 Download All</>
+                          <>📥 Download All ({sessionClips.length})</>
                         )}
                       </button>
                     </div>
@@ -372,7 +454,9 @@ export default function ClipDownloader() {
                     {/* Clip List */}
                     {sessionClips.length > 0 ? (
                       <div className="space-y-2">
-                        {sessionClips.map((clip, j) => (
+                        {sessionClips.map((clip, j) => {
+                          const status = clipStatus[clip.id];
+                          return (
                           <div
                             key={clip.id}
                             className="flex items-center gap-4 bg-[var(--color-surface)] rounded-lg px-4 py-3 stagger-item relative overflow-hidden"
@@ -398,17 +482,39 @@ export default function ClipDownloader() {
                               >
                                 View original ↗
                               </a>
+                              {status?.state === "failed" && (
+                                <p className="text-xs text-[var(--color-danger)] mt-1">{status.message}</p>
+                              )}
                             </div>
                             
                             <span className="text-xs text-[var(--color-text-muted)] tabular-nums whitespace-nowrap bg-[var(--color-surface-lighter)] px-2 py-1 rounded-md">
-                              {formatNumber(clip.view_count)} {clip.platform?.toLowerCase().includes("instagram") ? "likes" : "views"}
+                              {formatNumber(clip.view_count)} {countLabel(clip.platform)}
                             </span>
+
+                            <button
+                              onClick={() => downloadClip(session, clip, j)}
+                              disabled={status?.state === "busy"}
+                              aria-label={`Download ${clip.title || "clip"}`}
+                              className="btn-secondary text-xs whitespace-nowrap flex items-center justify-center gap-2 w-36 disabled:opacity-60 disabled:cursor-wait"
+                              style={{ padding: "0.5rem 0.75rem", fontSize: "0.75rem" }}
+                            >
+                              {status?.state === "busy" ? (
+                                <><span className="spinner" style={{ width: 14, height: 14 }} /> Downloading</>
+                              ) : status?.state === "done" ? (
+                                "✅ Downloaded"
+                              ) : status?.state === "failed" ? (
+                                "↻ Try again"
+                              ) : (
+                                "⬇ Download"
+                              )}
+                            </button>
                           </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     ) : (
                       <p className="text-sm text-[var(--color-text-muted)] text-center py-4">
-                        Loading clips...
+                        {isLoaded ? "No clips in this topic yet." : "Loading clips..."}
                       </p>
                     )}
                   </div>

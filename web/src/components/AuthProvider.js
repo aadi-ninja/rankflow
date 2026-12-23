@@ -25,8 +25,18 @@ export default function AuthProvider({ children }) {
     }
 
     // Get initial session
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setUser(session?.user ?? null);
+    supabase.auth.getSession().then(({ data: { session }, error }) => {
+      if (error) {
+        console.warn('[RankFlow] Session fetch failed:', error.message);
+        // Clear stale tokens on auth errors (e.g. 429, expired)
+        setUser(null);
+      } else {
+        setUser(session?.user ?? null);
+      }
+      setLoading(false);
+    }).catch((err) => {
+      console.warn('[RankFlow] Auth init error:', err);
+      setUser(null);
       setLoading(false);
     });
 

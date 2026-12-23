@@ -181,6 +181,8 @@ body {
 .tag-tiktok { background: rgba(255, 0, 80, 0.15); color: #FF0050; }
 .tag-youtube { background: rgba(255, 0, 0, 0.15); color: #FF4444; }
 .tag-instagram { background: rgba(225, 48, 108, 0.15); color: #E1306C; }
+.tag-reddit { background: rgba(255, 69, 0, 0.15); color: #FF6A33; }
+.tag-facebook { background: rgba(24, 119, 242, 0.18); color: #5B9DF9; }
 .tag-trend { background: rgba(253, 203, 110, 0.15); color: #FDCB6E; }
 .tag-wave {
   background: linear-gradient(135deg, rgba(108, 92, 231, 0.2), rgba(0, 206, 201, 0.2));

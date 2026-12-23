@@ -27,11 +27,11 @@ const SEARCH_KEYWORDS = [
 ];
 
 const TIME_FILTERS = [
-  { label: "Today", value: "today", hours: 24, minHours: 0, viewThreshold: 500000 },
+  { label: "Today", value: "today", hours: 24, minHours: 0, viewThreshold: 100000 },
   { label: "3 Days", value: "3days", hours: 72, minHours: 24, viewThreshold: 3000000 },
-  { label: "Week", value: "week", hours: 168, minHours: 72, viewThreshold: 10000000 },
-  { label: "Month", value: "month", hours: 720, minHours: 168, viewThreshold: 20000000 },
-  { label: "2 Months", value: "2months", hours: 1440, minHours: 720, viewThreshold: 50000000 },
+  { label: "Week", value: "week", hours: 168, minHours: 72, viewThreshold: 5000000 },
+  { label: "Month", value: "month", hours: 720, minHours: 168, viewThreshold: 10000000 },
+  { label: "2 Months", value: "2months", hours: 1440, minHours: 720, viewThreshold: 20000000 },
 ];
 
 // Filler words to strip when extracting the core topic
@@ -110,13 +110,16 @@ function hoursSince(dateStr) {
 export default function IdeaFinder() {
   const { user } = useAuth();
   const [query, setQuery] = useState("");
-  const [activeTab, setActiveTab] = useState("Search");
+  const [activeTab, setActiveTab] = useState("Outliers");
+  const [channelMinViews, setChannelMinViews] = useState(1_000_000);
   const [apiKey, setApiKey] = useState("");
   const [timeFilter, setTimeFilter] = useState("week");
   const [searchedTimeFilter, setSearchedTimeFilter] = useState("week");
   const [loading, setLoading] = useState(false);
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const [rawResults, setRawResults] = useState([]);
+  const [channelStats, setChannelStats] = useState({}); // channelId → { totalViews, subscribers, title }
+  const [channelRankMode, setChannelRankMode] = useState("period"); // "period" | "total"
   const [error, setError] = useState(null);
   const [hasSearched, setHasSearched] = useState(false);
   const [history, setHistory] = useState([]);
@@ -204,6 +207,44 @@ export default function IdeaFinder() {
     return s;
   }, [trendWaves]);
 
+  // Channel Rankings — aggregate rawResults by channel within the active time window
+  const channelRankings = useMemo(() => {
+    if (!rawResults.length || !activeFilter) return [];
+    const map = {};
+    for (const v of rawResults) {
+      const hrs = hoursSince(v.publishedAt);
+      if (hrs > activeFilter.hours) continue;
+      const key = v.channelId || v.channelTitle;
+      if (!map[key]) {
+        map[key] = {
+          channelId: v.channelId,
+          channelTitle: v.channelTitle,
+          periodViews: 0,
+          videoCount: 0,
+          videos: [],
+        };
+      }
+      map[key].periodViews += v.viewCount;
+      map[key].videoCount += 1;
+      map[key].videos.push(v);
+    }
+    return Object.values(map)
+      .map(c => {
+        const cs = channelStats[c.channelId] || {};
+        const sortViews = channelRankMode === "total" ? (cs.totalViews || 0) : c.periodViews;
+        return {
+          ...c,
+          avgViews: Math.round(c.periodViews / c.videoCount),
+          topVideo: [...c.videos].sort((a, b) => b.viewCount - a.viewCount)[0],
+          channelTotalViews: cs.totalViews || null,
+          subscribers: cs.subscribers || null,
+          sortViews,
+        };
+      })
+      .filter(c => c.periodViews >= channelMinViews)
+      .sort((a, b) => b.sortViews - a.sortViews);
+  }, [rawResults, activeFilter, channelMinViews, channelStats, channelRankMode]);
+
   async function handleSearch() {
     if (!apiKey.trim()) {
       setError("No API key found. Go to Settings to add your YouTube Data API key.");
@@ -279,6 +320,7 @@ export default function IdeaFinder() {
             id: item.id,
             title: item.snippet.title,
             channelTitle: item.snippet.channelTitle,
+            channelId: item.snippet.channelId,
             publishedAt: item.snippet.publishedAt,
             thumbnail: item.snippet.thumbnails?.high?.url || item.snippet.thumbnails?.medium?.url || item.snippet.thumbnails?.default?.url || "",
             viewCount: parseInt(item.statistics.viewCount || "0", 10),
@@ -287,6 +329,32 @@ export default function IdeaFinder() {
           });
         }
       } catch (err) {
+        const msg = err.message || "";
+        // Detect YouTube API quota exceeded
+        if (msg.includes("quota") || msg.includes("Quota") || msg.includes("rateLimitExceeded")) {
+          setError(
+            "🚫 YouTube API daily quota exceeded! The free tier allows ~100 searches/day (10,000 units). " +
+            "Your quota resets at midnight Pacific Time (~1:30 PM IST). " +
+            "Use the 📜 History button to view your last search results without using quota."
+          );
+          // Save whatever we got so far instead of losing everything
+          if (allVideos.size > 0) {
+            const partial = Array.from(allVideos.values());
+            setRawResults(partial);
+            try {
+              setHistory((prev) => {
+                const newHistory = [
+                  { id: Date.now(), date: new Date().toISOString(), timeFilter, videos: partial },
+                  ...prev,
+                ].slice(0, 10);
+                localStorage.setItem("rf_idea_history", JSON.stringify(newHistory));
+                return newHistory;
+              });
+            } catch {}
+          }
+          setLoading(false);
+          return;
+        }
         setError(err.message);
         setLoading(false);
         return;
@@ -295,6 +363,34 @@ export default function IdeaFinder() {
 
     const resultsArray = Array.from(allVideos.values());
     setRawResults(resultsArray);
+
+    // ── Fetch real channel stats via channels.list ──
+    try {
+      const uniqueChannelIds = [...new Set(resultsArray.map(v => v.channelId).filter(Boolean))];
+      const chunkSize = 50;
+      const allChannelStats = {};
+      for (let i = 0; i < uniqueChannelIds.length; i += chunkSize) {
+        const batch = uniqueChannelIds.slice(i, i + chunkSize);
+        const chUrl = new URL("https://www.googleapis.com/youtube/v3/channels");
+        chUrl.searchParams.set("part", "statistics,snippet");
+        chUrl.searchParams.set("id", batch.join(","));
+        chUrl.searchParams.set("key", apiKey);
+        const chRes = await fetch(chUrl.toString());
+        if (chRes.ok) {
+          const chData = await chRes.json();
+          for (const ch of chData.items || []) {
+            allChannelStats[ch.id] = {
+              totalViews: parseInt(ch.statistics?.viewCount || "0", 10),
+              subscribers: parseInt(ch.statistics?.subscriberCount || "0", 10),
+              title: ch.snippet?.title || "",
+            };
+          }
+        }
+      }
+      setChannelStats(allChannelStats);
+    } catch (e) {
+      console.warn("Could not fetch channel stats:", e);
+    }
 
     // Save to history
     try {
@@ -474,9 +570,9 @@ export default function IdeaFinder() {
                 icon: "🌊",
               },
               {
-                label: "Filter",
-                value: `${activeFilter.label} / ${formatNumber(activeFilter.viewThreshold)}+`,
-                icon: "🎯",
+                label: "Top Channels",
+                value: channelRankings.length,
+                icon: "🏆",
               },
             ].map((stat, i) => (
               <div
@@ -495,16 +591,102 @@ export default function IdeaFinder() {
             ))}
           </div>
 
-          {/* Trend Waves Section */}
-          {trendWaves.length > 0 && (
-            <div className="space-y-4">
-              <h3 className="text-lg font-bold flex items-center gap-2">
-                <span className="text-2xl">🌊</span> Trend Waves
-                <span className="tag tag-wave">
-                  {trendWaves.length} detected
+          {/* Tab Navigation */}
+          <div className="flex gap-2 border-b border-[var(--color-border)] pb-0">
+            {[
+              { id: "Outliers", label: "⚡ Outliers", count: outliers.length },
+              { id: "Waves", label: "🌊 Trend Waves", count: trendWaves.length },
+              { id: "Channels", label: "🏆 Top Channels", count: channelRankings.length },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`px-4 py-2.5 text-sm font-semibold rounded-t-xl transition-all flex items-center gap-1.5 border-b-2 ${
+                  activeTab === tab.id
+                    ? "border-[var(--color-primary)] text-[var(--color-primary)] bg-[var(--color-surface-lighter)]"
+                    : "border-transparent text-[var(--color-text-muted)] hover:text-white hover:bg-[var(--color-surface-lighter)]"
+                }`}
+              >
+                {tab.label}
+                <span className={`text-xs px-1.5 py-0.5 rounded-full ${
+                  activeTab === tab.id
+                    ? "bg-[var(--color-primary)] text-white"
+                    : "bg-[var(--color-surface)] text-[var(--color-text-muted)]"
+                }`}>
+                  {tab.count}
                 </span>
-              </h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              </button>
+            ))}
+          </div>
+
+          {/* ── Outliers Tab ── */}
+          {activeTab === "Outliers" && (
+            outliers.length > 0 ? (
+              <div className="space-y-4 animate-fade-in">
+                <p className="text-sm text-[var(--color-text-muted)]">Sorted by View Velocity (views/hour)</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                  {outliers.map((video, i) => (
+                    <a
+                      key={video.id}
+                      href={video.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="glass rounded-xl overflow-hidden card-hover stagger-item block group"
+                      style={{ animationDelay: `${i * 0.05}s` }}
+                    >
+                      <div className="relative aspect-video overflow-hidden bg-[var(--color-surface)]">
+                        <Thumbnail url={video.thumbnail} platform="YouTube" />
+                        <div className="absolute top-2 right-2 bg-[rgba(0,0,0,0.8)] backdrop-blur-sm px-2.5 py-1 rounded-lg">
+                          <span className="text-xs font-bold text-[var(--color-accent)]">
+                            ⚡ {formatNumber(video.vph)}/h
+                          </span>
+                        </div>
+                        <div className="absolute bottom-2 left-2 bg-[rgba(0,0,0,0.8)] backdrop-blur-sm px-2.5 py-1 rounded-lg">
+                          <span className="text-xs font-semibold text-white">
+                            👁 {formatNumber(video.viewCount)}
+                          </span>
+                        </div>
+                        {waveTopic.has(video.topic) && (
+                          <div className="absolute top-2 left-2">
+                            <span className="tag tag-wave text-[10px]">
+                              🌊 {video.topic}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                      <div className="p-3">
+                        <h4 className="text-sm font-semibold line-clamp-2 mb-1.5 group-hover:text-[var(--color-primary-light)] transition-colors">
+                          {video.title}
+                        </h4>
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs text-[var(--color-text-muted)] truncate">
+                            {video.channelTitle}
+                          </span>
+                          <span className="text-xs text-[var(--color-text-muted)] whitespace-nowrap ml-2">
+                            {timeAgo(video.publishedAt)}
+                          </span>
+                        </div>
+                      </div>
+                    </a>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="glass rounded-2xl p-12 text-center animate-fade-in">
+                <div className="text-5xl mb-4">🔎</div>
+                <h3 className="text-lg font-bold mb-2">No outliers found</h3>
+                <p className="text-[var(--color-text-muted)] text-sm max-w-md mx-auto">
+                  Try a different time filter or check back later. Outlier
+                  thresholds are intentionally high to surface only truly viral content.
+                </p>
+              </div>
+            )
+          )}
+
+          {/* ── Trend Waves Tab ── */}
+          {activeTab === "Waves" && (
+            trendWaves.length > 0 ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 animate-fade-in">
                 {trendWaves.map((wave, i) => (
                   <div
                     key={i}
@@ -547,82 +729,188 @@ export default function IdeaFinder() {
                   </div>
                 ))}
               </div>
-            </div>
-          )}
-
-          {/* Outlier Video Cards */}
-          {outliers.length > 0 ? (
-            <div className="space-y-4">
-              <h3 className="text-lg font-bold flex items-center gap-2">
-                <span className="text-2xl">⚡</span> Outlier Videos
-                <span className="text-sm font-normal text-[var(--color-text-muted)]">
-                  Sorted by View Velocity (VPH)
-                </span>
-              </h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-                {outliers.map((video, i) => (
-                  <a
-                    key={video.id}
-                    href={video.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="glass rounded-xl overflow-hidden card-hover stagger-item block group"
-                    style={{ animationDelay: `${i * 0.05}s` }}
-                  >
-                    {/* Thumbnail */}
-                    <div className="relative aspect-video overflow-hidden bg-[var(--color-surface)]">
-                      <Thumbnail url={video.thumbnail} platform="YouTube" />
-                      {/* VPH badge */}
-                      <div className="absolute top-2 right-2 bg-[rgba(0,0,0,0.8)] backdrop-blur-sm px-2.5 py-1 rounded-lg">
-                        <span className="text-xs font-bold text-[var(--color-accent)]">
-                          ⚡ {formatNumber(video.vph)}/h
-                        </span>
-                      </div>
-                      {/* Views badge */}
-                      <div className="absolute bottom-2 left-2 bg-[rgba(0,0,0,0.8)] backdrop-blur-sm px-2.5 py-1 rounded-lg">
-                        <span className="text-xs font-semibold text-white">
-                          👁 {formatNumber(video.viewCount)}
-                        </span>
-                      </div>
-                      {/* Trend wave badge */}
-                      {waveTopic.has(video.topic) && (
-                        <div className="absolute top-2 left-2">
-                          <span className="tag tag-wave text-[10px]">
-                            🌊 {video.topic}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                    {/* Info */}
-                    <div className="p-3">
-                      <h4 className="text-sm font-semibold line-clamp-2 mb-1.5 group-hover:text-[var(--color-primary-light)] transition-colors">
-                        {video.title}
-                      </h4>
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs text-[var(--color-text-muted)] truncate">
-                          {video.channelTitle}
-                        </span>
-                        <span className="text-xs text-[var(--color-text-muted)] whitespace-nowrap ml-2">
-                          {timeAgo(video.publishedAt)}
-                        </span>
-                      </div>
-                    </div>
-                  </a>
-                ))}
-              </div>
-            </div>
-          ) : (
-            hasSearched && (
-              <div className="glass rounded-2xl p-12 text-center">
-                <div className="text-5xl mb-4">🔎</div>
-                <h3 className="text-lg font-bold mb-2">No outliers found</h3>
+            ) : (
+              <div className="glass rounded-2xl p-12 text-center animate-fade-in">
+                <div className="text-5xl mb-4">🌊</div>
+                <h3 className="text-lg font-bold mb-2">No trend waves detected</h3>
                 <p className="text-[var(--color-text-muted)] text-sm max-w-md mx-auto">
-                  Try a different time filter or check back later. Outlier
-                  thresholds are intentionally high to surface only truly viral
-                  content.
+                  Waves appear when 2+ channels cover the same topic. Try a wider time range.
                 </p>
               </div>
             )
+          )}
+
+          {/* ── Top Channels Tab ── */}
+          {activeTab === "Channels" && (
+            <div className="space-y-4 animate-fade-in">
+              {/* Controls row */}
+              <div className="flex flex-wrap items-center gap-3">
+                {/* Rank mode toggle */}
+                <div className="flex items-center bg-[var(--color-surface)] rounded-xl p-1 gap-1">
+                  <button
+                    onClick={() => setChannelRankMode("period")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                      channelRankMode === "period"
+                        ? "bg-[var(--color-primary)] text-white"
+                        : "text-[var(--color-text-muted)] hover:text-white"
+                    }`}
+                  >
+                    📅 Period Views
+                  </button>
+                  <button
+                    onClick={() => setChannelRankMode("total")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                      channelRankMode === "total"
+                        ? "bg-[var(--color-accent)] text-white"
+                        : "text-[var(--color-text-muted)] hover:text-white"
+                    }`}
+                    title="Ranked by real all-time channel views from YouTube API"
+                  >
+                    🌐 Channel Total Views
+                    {Object.keys(channelStats).length > 0 && (
+                      <span className="text-[10px] bg-white/20 px-1 rounded">LIVE</span>
+                    )}
+                  </button>
+                </div>
+
+                {/* Min period views filter */}
+                <span className="text-xs font-medium text-[var(--color-text-muted)] uppercase tracking-wider">Min period views:</span>
+                {[
+                  { label: "1M+", value: 1_000_000 },
+                  { label: "5M+", value: 5_000_000 },
+                  { label: "10M+", value: 10_000_000 },
+                  { label: "50M+", value: 50_000_000 },
+                ].map((opt) => (
+                  <button
+                    key={opt.value}
+                    onClick={() => setChannelMinViews(opt.value)}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                      channelMinViews === opt.value
+                        ? "bg-[var(--color-primary)] text-white"
+                        : "bg-[var(--color-surface)] text-[var(--color-text-muted)] hover:bg-[var(--color-surface-lighter)]"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+                <span className="ml-auto text-xs text-[var(--color-text-muted)]">
+                  📅 {activeFilter?.label} · {channelRankings.length} channels
+                </span>
+              </div>
+
+              {channelRankings.length > 0 ? (
+                <div className="space-y-3">
+                  {channelRankings.map((ch, i) => {
+                    const topChannelViews = channelRankings[0]?.sortViews || 1;
+                    return (
+                      <div
+                        key={ch.channelId || ch.channelTitle}
+                        className="glass rounded-xl p-4 card-hover stagger-item"
+                        style={{ animationDelay: `${i * 0.04}s` }}
+                      >
+                        <div className="flex items-center gap-4">
+                          {/* Rank badge */}
+                          <div className={`flex-shrink-0 w-10 h-10 rounded-xl flex items-center justify-center font-black text-lg ${
+                            i === 0 ? "bg-yellow-500 text-black" :
+                            i === 1 ? "bg-gray-400 text-black" :
+                            i === 2 ? "bg-amber-700 text-white" :
+                            "bg-[var(--color-surface)] text-[var(--color-text-muted)]"
+                          }`}>
+                            {i < 3 ? ["🥇","🥈","🥉"][i] : `#${i + 1}`}
+                          </div>
+
+                          {/* Top video thumbnail */}
+                          {ch.topVideo?.thumbnail && (
+                            <div className="flex-shrink-0 w-16 h-10 rounded-lg overflow-hidden bg-[var(--color-surface)]">
+                              <Thumbnail url={ch.topVideo.thumbnail} platform="YouTube" />
+                            </div>
+                          )}
+
+                          {/* Channel info */}
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-2 mb-0.5">
+                              <a
+                                href={ch.channelId ? `https://www.youtube.com/channel/${ch.channelId}` : "#"}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                className="font-bold text-sm truncate hover:text-[var(--color-accent)] transition-colors"
+                              >
+                                {ch.channelTitle}
+                              </a>
+                              {i < 3 && (
+                                <span className="tag tag-trend text-[10px] flex-shrink-0">🔥 TOP</span>
+                              )}
+                            </div>
+                            {ch.topVideo && (
+                              <a
+                                href={ch.topVideo.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                className="text-xs text-[var(--color-text-muted)] line-clamp-1 hover:text-[var(--color-accent)] transition-colors"
+                              >
+                                🎬 {ch.topVideo.title}
+                              </a>
+                            )}
+                            {/* Real channel stats from API */}
+                            {(ch.channelTotalViews || ch.subscribers) && (
+                              <div className="flex items-center gap-3 mt-1">
+                                {ch.channelTotalViews && (
+                                  <span className="text-[10px] bg-[var(--color-surface)] px-2 py-0.5 rounded-full text-[var(--color-text-muted)]">
+                                    🌐 {formatNumber(ch.channelTotalViews)} total views
+                                  </span>
+                                )}
+                                {ch.subscribers && (
+                                  <span className="text-[10px] bg-[var(--color-surface)] px-2 py-0.5 rounded-full text-[var(--color-text-muted)]">
+                                    👥 {formatNumber(ch.subscribers)} subs
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Stats */}
+                          <div className="flex-shrink-0 text-right space-y-1">
+                            <div className="text-base font-black text-[var(--color-primary)]">
+                              {formatNumber(channelRankMode === "total" && ch.channelTotalViews ? ch.channelTotalViews : ch.periodViews)}
+                            </div>
+                            <div className="text-[10px] text-[var(--color-text-muted)]">
+                              {channelRankMode === "total" ? "all-time views" : `${activeFilter?.label} period`}
+                            </div>
+                            <div className="text-[10px] text-[var(--color-text-muted)] space-x-1">
+                              <span>📹 {ch.videoCount}</span>
+                              <span>·</span>
+                              <span>avg {formatNumber(ch.avgViews)}</span>
+                            </div>
+                          </div>
+
+                          {/* Relative bar */}
+                          <div className="flex-shrink-0 w-20 hidden lg:block">
+                            <div className="h-2 bg-[var(--color-surface)] rounded-full overflow-hidden">
+                              <div
+                                className="h-full bg-gradient-to-r from-[var(--color-primary)] to-[var(--color-accent)] rounded-full transition-all duration-500"
+                                style={{
+                                  width: `${Math.min(100, (ch.sortViews / topChannelViews) * 100)}%`
+                                }}
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="glass rounded-2xl p-12 text-center">
+                  <div className="text-5xl mb-4">🏆</div>
+                  <h3 className="text-lg font-bold mb-2">No channels hit {formatNumber(channelMinViews)} views</h3>
+                  <p className="text-[var(--color-text-muted)] text-sm max-w-md mx-auto">
+                    Lower the minimum view filter or try a wider time range to see more channels.
+                  </p>
+                </div>
+              )}
+            </div>
           )}
         </>
       )}

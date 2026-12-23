@@ -30,7 +30,9 @@
 
   function init() {
     injectToolbar();
-    if (sessionActive) injectSaveButtons();
+    if (sessionActive) {
+      injectSaveButtons();
+    }
     observeNewVideos();
   }
 
@@ -53,52 +55,92 @@
     });
   }
 
-  function sortByViews() {
-    const btn = document.getElementById("rf-sort-views");
+  // The search grid, and one entry per video: { el, views }. "el" is always a
+  // direct child of the grid, so a card is never split into its parts.
+  function findGrid() {
+    const counts = new Map(); // element -> number of different videos in it
+    const videoCount = (el) => {
+      if (!counts.has(el)) {
+        const ids = Array.from(el.querySelectorAll("a[href*='/video/'], a[href*='/photo/']"))
+          .map((a) => a.href.match(/\/(?:video|photo)\/(\d+)/)?.[1])
+          .filter(Boolean);
+        counts.set(el, new Set(ids).size);
+      }
+      return counts.get(el);
+    };
 
-    // TikTok search results container
-    const container = document.querySelector(
-      '[data-e2e="search_top-item-list"], [data-e2e="search-common-link"]'
-    )?.parentElement;
-
-    if (!container) {
-      // Try alternative selectors for different TikTok layouts
-      const altContainer = document.querySelector(
-        ".tiktok-x6y88p-DivItemContainerV2, .DivItemContainerForSearch"
-      )?.parentElement;
-      if (!altContainer) return;
+    // From each video link, go up while the parent still holds only that video
+    const grids = new Map(); // grid element -> Set of its cards
+    for (const link of document.querySelectorAll("a[href*='/video/'], a[href*='/photo/']")) {
+      let el = link;
+      while (el.parentElement && el.parentElement !== document.body && videoCount(el.parentElement) <= 1) {
+        el = el.parentElement;
+      }
+      const grid = el.parentElement;
+      if (!grid || grid === document.body) continue;
+      if (!grids.has(grid)) grids.set(grid, new Set());
+      grids.get(grid).add(el);
     }
 
-    const cards = Array.from(
-      document.querySelectorAll(
-        '[data-e2e="search-card-desc"], [data-e2e="search_top-item"], .tiktok-1s72ajr-DivWrapper'
-      )
-    ).map((el) => el.closest('[class*="DivItemContainer"], [class*="Wrapper"]') || el.parentElement);
+    const [grid, cards] = [...grids].sort((a, b) => b[1].size - a[1].size)[0] || [];
+    if (!grid || cards.size < 2) return null;
 
-    const unique = [...new Set(cards)].filter(Boolean);
+    const videos = [...cards].map((el) => ({
+      el,
+      views: parseViewCount(
+        el.querySelector('[data-e2e="video-views"], [data-e2e="search-card-like-container"] strong, strong')?.textContent
+      ),
+    }));
+    return { grid, videos };
+  }
 
-    const videos = unique.map((el) => {
-      const viewText = el.querySelector(
-        '[data-e2e="search-card-like-container"] strong, [data-e2e="video-views"] strong, strong'
-      )?.textContent || "";
-      const views = parseViewCount(viewText);
-      return { el, views };
-    });
+  function sortByViews() {
+    const found = findGrid();
+    if (!found) return;
+    const { grid, videos } = found;
 
     videos.sort((a, b) => b.views - a.views);
-
-    const parent = videos[0]?.el?.parentElement;
-    if (!parent) return;
-
-    for (const v of videos) {
-      parent.appendChild(v.el);
-      addViewLabel(v.el, v.views);
-    }
+    const canOrder = /grid|flex/.test(getComputedStyle(grid).display);
+    videos.forEach(({ el, views }, i) => {
+      // Reorder with CSS where possible. Moving the elements themselves makes
+      // TikTok lose track of them.
+      if (canOrder) el.style.order = i + 1;
+      else grid.appendChild(el);
+      addViewLabel(el, views);
+    });
 
     sorted = true;
+    const btn = document.getElementById("rf-sort-views");
     if (btn) {
       btn.classList.add("rf-active");
       btn.textContent = "✅ Sorted by Views";
+    }
+  }
+
+  // Videos loaded while scrolling go after the sorted ones, highest views first.
+  // Without this they would jump to the top of the page.
+  function placeNewVideos() {
+    const found = sorted && findGrid();
+    if (!found) return;
+    const placed = found.videos.filter((v) => v.el.style.order);
+    if (!placed.length) return;
+    let last = Math.max(...placed.map((v) => Number(v.el.style.order)));
+    found.videos
+      .filter((v) => !v.el.style.order)
+      .sort((a, b) => b.views - a.views)
+      .forEach(({ el, views }) => {
+        el.style.order = ++last;
+        addViewLabel(el, views);
+      });
+  }
+
+  // A new search is a new list, so it starts unsorted
+  function resetSort() {
+    sorted = false;
+    const btn = document.getElementById("rf-sort-views");
+    if (btn) {
+      btn.classList.remove("rf-active");
+      btn.textContent = "📊 Sort by Views";
     }
   }
 
@@ -124,95 +166,105 @@
 
   function addViewLabel(el, views) {
     if (el.querySelector(".rf-view-label")) return;
-    const thumb =
-      el.querySelector("a img, video, canvas")?.parentElement || el;
-    thumb.style.position = "relative";
+    // Label the card itself. Changing the position of the box around the image
+    // collapses it, which is what turned every preview black.
+    if (getComputedStyle(el).position === "static") el.style.position = "relative";
 
     const label = document.createElement("div");
     label.className = "rf-view-label";
     label.textContent = "👁 " + formatViews(views);
-    thumb.appendChild(label);
+    el.appendChild(label);
   }
 
   // ---- Save Clip Buttons ----
 
   function injectSaveButtons() {
-    // Disable save buttons entirely on the Search Results page
-    if (window.location.pathname.startsWith("/search")) return;
-
+    
     // 1. Select search cards and standard feed
     const cards = document.querySelectorAll(
-      '[data-e2e="search_top-item"], [data-e2e="search-card-desc"], [class*="DivItemContainer"], [class*="DivVideoCardContainer"], [data-e2e="recommend-list-item-container"], .tiktok-ws4x78-DivVideoContainer, [data-e2e="feed-video"]'
+      '[data-e2e="search_top-item"], [data-e2e="search-card-desc"], [data-e2e="user-post-item"], [data-e2e="recommend-list-item-container"], [data-e2e="feed-video"], [class*="DivItemContainer"], [class*="DivVideoCardContainer"], .tiktok-ws4x78-DivVideoContainer'
     );
     for (const el of cards) {
       addSaveButton(el);
     }
     
-    // 2. Fullscreen Video Player natively
-    if (window.location.pathname.includes("/video/")) {
-      injectFullscreenButton();
+    // 2. Fullscreen / modal video player — use a fixed-position floating button
+    const isVideoPage = window.location.pathname.includes("/video/") || window.location.pathname.includes("/photo/");
+    const hasVideoPlayer = document.querySelector('section[class*="SectionActionBarContainer"]') || 
+                           document.querySelector('[data-e2e="like-icon"]');
+    
+    if (isVideoPage || hasVideoPlayer) {
+      try {
+        injectFullscreenButton();
+      } catch(e) {
+        console.error("[RankFlow] Could not add the save button:", e.message);
+      }
     }
   }
 
   function injectFullscreenButton() {
-    if (document.querySelector(".rf-save-btn-fullscreen")) return;
-    
-    // Find the right sidebar container (usually holds the copy link box or author info)
-    const copyLinkBox = document.querySelector('[data-e2e="browse-copy"]')?.parentElement || document.querySelector('[class*="CopyLinkContainer"]');
-    const authorBox = document.querySelector('[data-e2e="browse-user-avatar"]')?.parentElement?.parentElement;
-    
-    const container = copyLinkBox || authorBox;
-    if (!container) return;
-
     const url = window.location.href.split('?')[0];
+
+    // If the floating button already exists for this URL, do nothing
+    const existing = document.getElementById("rf-floating-save");
+    if (existing && existing.dataset.rfUrl === url) return;
     
+    // Remove stale button from previous video
+    if (existing) existing.remove();
+
     const btn = document.createElement("button");
+    btn.id = "rf-floating-save";
     btn.className = "rf-save-btn-fullscreen";
-    btn.style.width = "100%";
-    btn.style.padding = "12px";
-    btn.style.marginTop = "12px";
-    btn.style.marginBottom = "12px";
-    btn.style.borderRadius = "8px";
-    btn.style.backgroundColor = "rgba(255, 255, 255, 0.08)";
-    btn.style.color = "white";
-    btn.style.border = "1px solid rgba(255, 255, 255, 0.12)";
-    btn.style.fontWeight = "bold";
-    btn.style.cursor = "pointer";
-    btn.style.transition = "background-color 0.2s";
-    
-    btn.onmouseover = () => btn.style.backgroundColor = "rgba(255, 255, 255, 0.12)";
-    btn.onmouseout = () => btn.style.backgroundColor = "rgba(255, 255, 255, 0.08)";
+    btn.dataset.rfUrl = url;
+    btn.style.cssText = `
+      position: fixed;
+      bottom: 80px;
+      left: 24px;
+      z-index: 999999;
+      padding: 12px 20px;
+      border-radius: 8px;
+      background-color: rgba(30, 30, 30, 0.9);
+      color: white;
+      border: 1px solid rgba(255,255,255,0.2);
+      font-weight: bold;
+      font-size: 14px;
+      cursor: pointer;
+      transition: background-color 0.2s, transform 0.1s;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+      backdrop-filter: blur(8px);
+    `;
+
+    btn.onmouseover = () => { btn.style.backgroundColor = "rgba(60, 60, 60, 0.95)"; btn.style.transform = "scale(1.03)"; };
+    btn.onmouseout = () => { btn.style.backgroundColor = "rgba(30, 30, 30, 0.9)"; btn.style.transform = "scale(1)"; };
 
     if (savedUrls.has(url)) {
       btn.textContent = "✅ Saved to RankFlow";
-      btn.style.backgroundColor = "rgba(32, 215, 96, 0.2)";
-      btn.style.borderColor = "rgba(32, 215, 96, 0.4)";
+      btn.style.backgroundColor = "rgba(32, 215, 96, 0.25)";
+      btn.style.borderColor = "rgba(32, 215, 96, 0.5)";
     } else {
       btn.textContent = "💾 Save Clip to RankFlow";
     }
 
     btn.addEventListener("click", (e) => {
       e.preventDefault();
-      
-      if (savedUrls.has(url)) {
-        // DELETE CLIP
+      e.stopPropagation();
+      const currentUrl = window.location.href.split('?')[0];
+
+      if (savedUrls.has(currentUrl)) {
         btn.textContent = "⏳ Removing...";
         btn.disabled = true;
-        
         chrome.runtime.sendMessage(
-          { type: "DELETE_CLIP", clipId: savedUrls.get(url) },
+          { type: "DELETE_CLIP", clipId: savedUrls.get(currentUrl) },
           (response) => {
             btn.disabled = false;
             if (response?.error) {
               btn.textContent = "❌ Error";
-              setTimeout(() => {
-                btn.textContent = "✅ Saved to RankFlow";
-              }, 2000);
+              setTimeout(() => { btn.textContent = "✅ Saved to RankFlow"; }, 2000);
             } else {
-              savedUrls.delete(url);
+              savedUrls.delete(currentUrl);
               btn.textContent = "💾 Save Clip to RankFlow";
-              btn.style.backgroundColor = "rgba(255, 255, 255, 0.08)";
-              btn.style.borderColor = "rgba(255, 255, 255, 0.12)";
+              btn.style.backgroundColor = "rgba(30, 30, 30, 0.9)";
+              btn.style.borderColor = "rgba(255,255,255,0.2)";
               decrementClipCount();
             }
           }
@@ -220,109 +272,45 @@
         return;
       }
 
-      const title = document.querySelector('[data-e2e="browse-video-desc"]')?.textContent?.trim() || document.title || "Untitled TikTok";
-      
-      // Extract thumbnail from the fullscreen video player by finding the active video
-      let videoEl = null;
-      const videos = Array.from(document.querySelectorAll("video"));
-      if (videos.length === 1) {
-        videoEl = videos[0];
-      } else if (videos.length > 1) {
-        let maxArea = 0;
-        const vh = window.innerHeight || document.documentElement.clientHeight;
-        const vw = window.innerWidth || document.documentElement.clientWidth;
-        for (const v of videos) {
-          const rect = v.getBoundingClientRect();
-          const visW = Math.max(0, Math.min(rect.right, vw) - Math.max(rect.left, 0));
-          const visH = Math.max(0, Math.min(rect.bottom, vh) - Math.max(rect.top, 0));
-          const area = visW * visH;
-          if (area > maxArea) { maxArea = area; videoEl = v; }
-        }
-        if (!videoEl) videoEl = videos[0];
-      }
-      
-      let thumbnailUrl = "";
-      
-      // 1. Check the video poster attribute (rarely set by TikTok but best if exists)
-      if (videoEl) {
-        thumbnailUrl = videoEl.getAttribute("poster") || "";
-      }
-      
-      // 2. Find the actual <img> poster inside the video player container
-      //    TikTok uses <img> tags with tiktokcdn URLs as video posters, not the video[poster] attr
-      if (!thumbnailUrl && videoEl) {
-        const playerContainer = videoEl.closest('[class*="DivPlayerContainer"], [class*="PlayerContainer"], [class*="VideoContainer"]') || videoEl.parentElement?.parentElement;
-        if (playerContainer) {
-          const posterImgs = Array.from(playerContainer.querySelectorAll("img")).filter(img =>
-            img.src && (img.src.includes("tiktokcdn") || img.src.includes("-sign")) && !img.src.includes("avt-") && img.width > 50
-          );
-          if (posterImgs.length > 0) thumbnailUrl = posterImgs[0].src;
-        }
-      }
-      
-      // 3. Check for TikTok's custom .ttplayer-poster div with background-image
-      if (!thumbnailUrl) {
-        const ttPoster = document.querySelector(".ttplayer-poster");
-        if (ttPoster) {
-          const bgStyle = ttPoster.style.backgroundImage || window.getComputedStyle(ttPoster).backgroundImage;
-          const bgMatch = bgStyle?.match(/url\(["']?(.+?)["']?\)/);
-          if (bgMatch && bgMatch[1]) thumbnailUrl = bgMatch[1];
-        }
-      }
-      
-      // 4. Fallback: any large img on the page with a tiktokcdn URL
-      if (!thumbnailUrl) {
-        const allImgs = Array.from(document.querySelectorAll("img")).filter(img =>
-          img.src && (img.src.includes("tiktokcdn") || img.src.includes("-sign")) && !img.src.includes("avt-") && !img.src.includes("100:100")
-        );
-        if (allImgs.length > 0) thumbnailUrl = allImgs[0].src;
-      }
-      
-      // 5. Last resort: og:image meta tag
-      if (!thumbnailUrl) {
-        const ogImage = document.querySelector('meta[property="og:image"]')?.content || "";
-        if (ogImage && !ogImage.includes("logo")) {
-          thumbnailUrl = ogImage;
-        }
-      }
-      
-      // Try to find views in the sidebar, or default to 0
-      const viewText = document.querySelector('[data-e2e="browse-like-count"]')?.textContent || "0";
-      // Note: TikTok fullscreen doesn't easily expose view count, so we use like count as a proxy or just save it.
-      const viewCount = parseViewCount(viewText) * 10; // Rough estimate since TikTok hides views here
-
       btn.textContent = "⏳ Saving...";
       btn.disabled = true;
+
+      const title = document.querySelector('[data-e2e="video-desc"]')?.textContent?.trim() || document.title || "TikTok Video";
+      const viewText = document.querySelector('[data-e2e="like-count"]')?.textContent || "0";
+      const viewCount = parseViewCount(viewText) * 10;
+      
+      let thumbnailUrl = "";
+      const videoEl = document.querySelector("video");
+      if (videoEl) thumbnailUrl = videoEl.getAttribute("poster") || "";
+      if (!thumbnailUrl) {
+        const og = document.querySelector('meta[property="og:image"]')?.content || "";
+        if (og && !og.includes("logo")) thumbnailUrl = og;
+      }
 
       chrome.runtime.sendMessage(
         {
           type: "SAVE_CLIP",
-          clip: { url, title: title.substring(0, 200), platform: "TikTok", viewCount, thumbnailUrl },
+          clip: { url: currentUrl, title: title.substring(0, 200), platform: "TikTok", viewCount, thumbnailUrl },
         },
         (response) => {
           if (response?.error) {
             btn.textContent = "❌ Error";
-            setTimeout(() => {
-              btn.textContent = "💾 Save Clip to RankFlow";
-              btn.disabled = false;
-            }, 2000);
+            setTimeout(() => { btn.textContent = "💾 Save Clip to RankFlow"; btn.disabled = false; }, 2000);
           } else {
-            savedUrls.set(url, response.id);
+            savedUrls.set(currentUrl, response.id);
             btn.textContent = "✅ Saved to RankFlow";
-            btn.style.backgroundColor = "rgba(32, 215, 96, 0.2)";
-            btn.style.borderColor = "rgba(32, 215, 96, 0.4)";
+            btn.style.backgroundColor = "rgba(32, 215, 96, 0.25)";
+            btn.style.borderColor = "rgba(32, 215, 96, 0.5)";
             incrementClipCount();
           }
         }
       );
     });
 
-    if (copyLinkBox) {
-       copyLinkBox.parentNode.insertBefore(btn, copyLinkBox);
-    } else {
-       container.appendChild(btn);
-    }
+    document.body.appendChild(btn);
   }
+
+
 
   function removeSaveButtons() {
     document.querySelectorAll(".rf-save-btn, .rf-save-btn-fullscreen").forEach((btn) => btn.remove());
@@ -331,18 +319,20 @@
   function addSaveButton(cardEl) {
     if (cardEl.querySelector(".rf-save-btn")) return;
 
+    // Only match actual video/photo links — never profile links (/@username)
     let link =
       cardEl.querySelector("a[href*='/video/']") ||
-      cardEl.querySelector("a[href*='/@']") ||
-      cardEl.querySelector("a");
+      cardEl.querySelector("a[href*='/photo/']");
       
     // If it's a fullscreen TikTok player or feed, grab URL from the window
     let url = link?.href;
-    if (!url && window.location.pathname.includes("/video/")) {
+    if (!url && (window.location.pathname.includes("/video/") || window.location.pathname.includes("/photo/"))) {
       url = window.location.href;
     }
     
+    // Only proceed if we have a valid TikTok video/photo URL
     if (!url || !url.includes("tiktok.com")) return;
+    if (!url.includes("/video/") && !url.includes("/photo/")) return;
 
     const btn = document.createElement("button");
     btn.className = "rf-save-btn";
@@ -439,21 +429,25 @@
 
     // Where to place the button
     let actionsContainer = cardEl.querySelector(
-      '[data-e2e="search-card-like-container"], [data-e2e="video-author-avatar"]' // Common elements in standard feeds
-    )?.parentElement;
+      'section[class*="SectionActionBarContainer"], [data-e2e="search-card-like-container"], [data-e2e="video-author-avatar"]'
+    );
     
-    // For the fullscreen view specifically (from the screenshot)
+    // If we found the section directly, use it
     if (!actionsContainer) {
-       // Look for the container that holds the like/comment buttons
+      actionsContainer = cardEl.querySelector('[data-e2e="search-card-like-container"], [data-e2e="video-author-avatar"]')?.parentElement;
+    }
+    
+    // Fallback: find action buttons by data-e2e and navigate to parent container
+    if (!actionsContainer) {
        const likeBtn = cardEl.querySelector('[data-e2e="like-icon"], button[aria-label="Like"]');
-       if (likeBtn) actionsContainer = likeBtn.closest('div[class*="ActionItemContainer"]')?.parentElement || likeBtn.parentElement?.parentElement;
+       if (likeBtn) actionsContainer = likeBtn.closest('section') || likeBtn.closest('div[class*="ActionItemContainer"]')?.parentElement || likeBtn.parentElement?.parentElement;
     }
     
     if (!actionsContainer) actionsContainer = cardEl;
     
     // Safety check so we don't inject multiple buttons
     if (!actionsContainer.querySelector(".rf-save-btn")) {
-       actionsContainer.style.position = "relative";
+       if (getComputedStyle(actionsContainer).position === "static") actionsContainer.style.position = "relative";
        actionsContainer.appendChild(btn);
        // Add some spacing if it's in the vertical sidebar
        if (actionsContainer.style.display === "flex" && actionsContainer.style.flexDirection === "column") {
@@ -466,11 +460,35 @@
   // ---- Observe new videos ----
 
   function observeNewVideos() {
+    let timeoutId = null;
     const observer = new MutationObserver(() => {
-      if (!document.querySelector(".rf-toolbar")) injectToolbar();
-      if (sessionActive) injectSaveButtons();
+      clearTimeout(timeoutId);
+      timeoutId = setTimeout(() => {
+        if (!document.querySelector(".rf-toolbar")) injectToolbar();
+        if (sessionActive) injectSaveButtons();
+        placeNewVideos();
+      }, 300); // 300ms debounce
     });
     observer.observe(document.body, { childList: true, subtree: true });
+
+    // Fallback for SPA navigations that don't trigger the observer reliably
+    let lastUrl = location.href;
+    setInterval(() => {
+      if (location.href !== lastUrl) {
+        const isNewList = !/\/(video|photo)\//.test(location.pathname + lastUrl);
+        lastUrl = location.href;
+        if (isNewList) resetSort();
+        if (sessionActive) injectSaveButtons();
+      } else if (sessionActive) {
+         // Even if URL hasn't changed, make sure floating button is there
+         const hasPlayer = document.querySelector('[data-e2e="like-icon"]') || 
+                           document.querySelector('section[class*="SectionActionBarContainer"]');
+         const btn = document.getElementById("rf-floating-save");
+         if (hasPlayer && !btn) {
+             injectSaveButtons();
+         }
+      }
+    }, 1000);
   }
 
   function incrementClipCount() {
