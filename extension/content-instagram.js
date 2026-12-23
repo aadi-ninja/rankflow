@@ -106,12 +106,7 @@
     btn.className = "rf-ig-save";
     btn.dataset.url = url;
 
-    if (savedUrls.has(url)) {
-      btn.textContent = "✅ Saved";
-      btn.classList.add("rf-saved");
-    } else {
-      btn.textContent = "💾 Save Clip";
-    }
+    RankFlow.setButtonLabel(btn, "Instagram", savedUrls.has(url));
 
     btn.addEventListener("click", (e) => {
       e.preventDefault();
@@ -129,13 +124,11 @@
             if (response?.error) {
               btn.textContent = "❌ Error";
               setTimeout(() => {
-                btn.textContent = "✅ Saved";
-                btn.classList.add("rf-saved");
+                RankFlow.setButtonLabel(btn, "Instagram", true);
               }, 2000);
             } else {
               savedUrls.delete(url);
-              btn.textContent = "💾 Save Clip";
-              btn.classList.remove("rf-saved");
+              RankFlow.setButtonLabel(btn, "Instagram", false);
               decrementClipCount();
             }
           }
@@ -316,13 +309,13 @@
           if (response?.error) {
             btn.textContent = "❌ Error";
             setTimeout(() => {
-              btn.textContent = "💾 Save Clip";
+              RankFlow.setButtonLabel(btn, "Instagram", false);
               btn.disabled = false;
             }, 2000);
           } else {
             savedUrls.set(url, response.id);
-            btn.textContent = "✅ Saved";
-            btn.classList.add("rf-saved");
+            RankFlow.setButtonLabel(btn, "Instagram", true);
+            btn.disabled = false; // click again to remove
             incrementClipCount();
           }
         }

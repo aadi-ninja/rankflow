@@ -38,18 +38,66 @@
   transform: none;
 }
 
-/* YouTube, Reddit and Facebook buttons: click again to remove the clip */
-.rf-save-btn.rf-card-btn {
-  margin: 8px 0;
-  width: fit-content;
-  position: relative;
+/* YouTube, Reddit, Facebook and Instagram buttons: dark glass like the one on
+   TikTok videos, with the icon of the site. Click again to remove the clip. */
+.rf-save-btn.rf-card-btn,
+.rf-float-save,
+.rf-ig-save {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(30, 30, 30, 0.9);
+  color: #fff !important;
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  font-weight: 700;
+  line-height: 1.2;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  backdrop-filter: blur(8px);
+  transition: background-color 0.2s, transform 0.1s;
 }
 
-.rf-save-btn.rf-card-btn.rf-saved {
+.rf-save-btn.rf-card-btn:hover,
+.rf-float-save:hover,
+.rf-ig-save:hover {
+  background: rgba(60, 60, 60, 0.95);
+  transform: scale(1.03);
+}
+
+.rf-save-btn.rf-card-btn.rf-saved,
+.rf-float-save.rf-saved,
+.rf-ig-save.rf-saved {
+  background: rgba(24, 64, 38, 0.95);
+  border-color: rgba(32, 215, 96, 0.5);
   cursor: pointer;
   pointer-events: auto;
 }
 
+.rf-site-icon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+/* Under a video in a list */
+.rf-save-btn.rf-card-btn {
+  position: relative;
+  width: fit-content;
+  margin: 8px 0;
+  padding: 7px 12px;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.rf-card-btn .rf-site-icon {
+  width: 15px;
+  height: 15px;
+}
+
+/* On top of a Facebook video */
 .rf-save-btn.rf-over-video {
   position: absolute;
   top: 12px;
@@ -57,24 +105,18 @@
   margin: 0;
 }
 
-.rf-float-save {
+/* In the corner, when one video is open */
+.rf-float-save,
+.rf-ig-save {
   position: fixed;
   bottom: 80px;
-  left: 24px;
   z-index: 2147483000;
-  padding: 12px 22px;
-  background: linear-gradient(135deg, #6C5CE7, #4A3ABF);
-  color: #fff;
-  font: 700 14px 'Segoe UI', system-ui, sans-serif;
-  border: none;
-  border-radius: 14px;
-  cursor: pointer;
-  box-shadow: 0 6px 25px rgba(108, 92, 231, 0.5);
+  padding: 12px 20px;
+  font-size: 14px;
 }
 
-.rf-float-save.rf-saved {
-  background: linear-gradient(135deg, #00CEC9, #00B894);
-}
+.rf-float-save { left: 24px; }
+.rf-ig-save { right: 20px; } /* the left side has Instagram's own menu */
 
 /* Floating toolbar at bottom of search pages */
 .rf-toolbar {
@@ -170,38 +212,5 @@
   top: 6px;
   left: 6px;
   z-index: 10;
-  pointer-events: none;
-}
-
-/* Instagram floating save button */
-.rf-ig-save {
-  position: fixed;
-  bottom: 80px;
-  right: 20px;
-  padding: 12px 24px;
-  background: linear-gradient(135deg, #6C5CE7, #4A3ABF);
-  color: white;
-  font-size: 14px;
-  font-weight: 700;
-  font-family: 'Segoe UI', system-ui, sans-serif;
-  border: none;
-  border-radius: 14px;
-  cursor: pointer;
-  z-index: 99999;
-  box-shadow: 0 6px 25px rgba(108, 92, 231, 0.5);
-  transition: all 0.2s;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.rf-ig-save:hover {
-  transform: translateY(-2px) scale(1.02);
-  box-shadow: 0 8px 30px rgba(108, 92, 231, 0.6);
-}
-
-.rf-ig-save.rf-saved {
-  background: linear-gradient(135deg, #00CEC9, #00B894);
-  cursor: default;
   pointer-events: none;
 }

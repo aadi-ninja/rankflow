@@ -14,16 +14,32 @@ const DOWNLOAD_TIMEOUT_MS = 5 * 60 * 1000;
 // keep picture and sound in separate files, which yt-dlp joins with ffmpeg.
 const FORMAT = "bv*[vcodec^=avc1]+ba[acodec^=mp4a]/b[ext=mp4]/bv*+ba/b";
 
+// YouTube's "visionos" player hands out full quality links without a slow
+// puzzle, so it is tried first. The normal way is the fallback.
+const FAST_YOUTUBE = ["--extractor-args", "youtube:player_client=visionos"];
+
+// Download id (made up by the page) -> percent, for the progress on the button.
+// Kept on globalThis, because Next.js may load this file more than once.
+const progress = (globalThis.rankflowProgress ??= new Map());
+
 /**
  * Downloads a video from a social media link and returns it as a file.
  *
  * TikTok:    TikWM API, then yt-dlp.
  * Instagram: yt-dlp (with cookies.txt if present, then without), then instagram-url-direct.
  * Reddit:    yt-dlp on the post, then on the video address saved behind the "#".
- * YouTube, Facebook: yt-dlp.
+ * YouTube:   yt-dlp the fast way, then the normal way.
+ * Facebook:  yt-dlp.
+ *
+ * With ?progress=ID instead of a link, returns how far that download is.
  */
 export async function GET(request) {
-  const videoUrl = new URL(request.url).searchParams.get("url");
+  const { searchParams } = new URL(request.url);
+  if (searchParams.has("progress")) {
+    return NextResponse.json({ percent: progress.get(searchParams.get("progress")) ?? null });
+  }
+
+  const videoUrl = searchParams.get("url");
   if (!videoUrl) {
     return NextResponse.json({ error: "Missing url parameter" }, { status: 400 });
   }
@@ -32,7 +48,7 @@ export async function GET(request) {
     TikTok: handleTikTok,
     Instagram: handleInstagram,
     Reddit: handleReddit,
-    YouTube: downloadWithYtDlp,
+    YouTube: handleYouTube,
     Facebook: downloadWithYtDlp,
   };
   const handler = handlers[detectPlatform(videoUrl)];
@@ -40,11 +56,15 @@ export async function GET(request) {
     return NextResponse.json({ error: "Unsupported URL" }, { status: 400 });
   }
 
+  const id = searchParams.get("id");
+  const onProgress = (percent) => { if (id) progress.set(id, percent); };
   try {
-    return await handler(videoUrl, { signal: request.signal });
+    return await handler(videoUrl, { signal: request.signal, onProgress });
   } catch (err) {
     console.error("[Download API] Error:", err.message);
     return NextResponse.json({ error: err.message }, { status: 500 });
+  } finally {
+    progress.delete(id);
   }
 }
 
@@ -90,6 +110,17 @@ async function handleInstagram(videoUrl, options) {
   }
 }
 
+// ── YouTube ──
+async function handleYouTube(videoUrl, options) {
+  try {
+    return await downloadWithYtDlp(videoUrl, { ...options, args: FAST_YOUTUBE });
+  } catch (e) {
+    if (options.signal?.aborted || e.timedOut) throw e;
+    console.warn("[Download] Fast YouTube download failed, trying the normal way:", e.message);
+    return downloadWithYtDlp(videoUrl, options);
+  }
+}
+
 // ── Reddit ──
 async function handleReddit(videoUrl, options) {
   const [postUrl, direct] = videoUrl.split("#");
@@ -104,20 +135,21 @@ async function handleReddit(videoUrl, options) {
 }
 
 // ── yt-dlp ──
-async function downloadWithYtDlp(videoUrl, { signal, args = [] } = {}) {
+async function downloadWithYtDlp(videoUrl, { signal, onProgress, args = [] } = {}) {
   const dir = await mkdtemp(path.join(tmpdir(), "rankflow-"));
   const cleanUp = () => rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
 
   try {
     await runYtDlp(
       [
-        "--no-update", "--no-warnings", "--quiet", "--no-playlist", "--playlist-items", "1",
+        "--no-update", "--no-warnings", "--quiet", "--no-playlist",
+        "--progress", "--newline", "--progress-template", "download:%(progress._percent)s", "--playlist-items", "1",
         "-f", FORMAT, "-S", "res:1080", "--merge-output-format", "mp4",
         ...args,
         "-o", path.join(dir, "clip.%(ext)s"),
         "--", videoUrl,
       ],
-      signal
+      { signal, onProgress }
     );
     const name = (await readdir(dir)).find((f) => /^clip\.\w+$/.test(f));
     if (!name) throw new Error("No video was found at this link.");
@@ -134,9 +166,9 @@ async function downloadWithYtDlp(videoUrl, { signal, args = [] } = {}) {
 }
 
 // Arguments go in as a list, never through a shell, so a link cannot run commands
-function runYtDlp(args, signal) {
+function runYtDlp(args, { signal, onProgress }) {
   return new Promise((resolve, reject) => {
-    const child = spawn("yt-dlp", args, { stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
+    const child = spawn("yt-dlp", args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     let stderr = "";
     let timedOut = false;
 
@@ -148,6 +180,13 @@ function runYtDlp(args, signal) {
     const timer = setTimeout(() => { timedOut = true; stop(); }, DOWNLOAD_TIMEOUT_MS);
     signal?.addEventListener("abort", stop, { once: true });
 
+    // Picture and sound come one after the other. The picture is nearly all of
+    // the size, so the percentage only ever goes up.
+    let highest = 0;
+    child.stdout.on("data", (d) => {
+      const percent = Math.floor(Math.max(...String(d).split("\n").map((line) => parseFloat(line) || 0)));
+      if (percent > highest) onProgress?.(highest = Math.min(percent, 100));
+    });
     child.stderr.on("data", (d) => { stderr += d; });
     child.on("error", (err) => {
       clearTimeout(timer);
@@ -157,7 +196,7 @@ function runYtDlp(args, signal) {
       clearTimeout(timer);
       signal?.removeEventListener("abort", stop);
       if (code === 0) return resolve();
-      if (timedOut) return reject(new Error("The download took longer than 5 minutes."));
+      if (timedOut) return reject(Object.assign(new Error("The download took longer than 5 minutes."), { timedOut }));
       console.error("[Download] yt-dlp failed:", stderr.slice(-500));
       reject(new Error(explain(stderr)));
     });

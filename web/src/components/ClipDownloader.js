@@ -51,14 +51,32 @@ function matchesTopic(session, query) {
 // How many search results open by themselves
 const AUTO_OPEN = 5;
 
-async function saveClipToDisk(clip, filename) {
-  const res = await fetch(`/api/download?url=${encodeURIComponent(clip.video_url)}`);
-  if (!res.ok) {
-    const body = await res.json().catch(() => null);
-    throw new Error(body?.error || `Download failed (HTTP ${res.status})`);
+// "Download All" gets this many clips at once, and waits this long between starts
+const PARALLEL_DOWNLOADS = 3;
+const START_GAP_MS = 1500;
+
+async function saveClipToDisk(clip, filename, onProgress) {
+  const id = crypto.randomUUID();
+  const timer = setInterval(async () => {
+    const res = await fetch(`/api/download?progress=${id}`).catch(() => null);
+    const percent = res?.ok ? (await res.json()).percent : null;
+    if (percent !== null) onProgress(percent);
+  }, 700);
+
+  let blob;
+  try {
+    const res = await fetch(`/api/download?id=${id}&url=${encodeURIComponent(clip.video_url)}`);
+    if (!res.ok) {
+      const body = await res.json().catch(() => null);
+      throw new Error(body?.error || `Download failed (HTTP ${res.status})`);
+    }
+    blob = await res.blob();
+  } finally {
+    clearInterval(timer);
   }
+
   const link = document.createElement("a");
-  link.href = URL.createObjectURL(await res.blob());
+  link.href = URL.createObjectURL(blob);
   link.download = filename;
   document.body.appendChild(link);
   link.click();
@@ -117,7 +135,7 @@ export default function ClipDownloader() {
   const [sessions, setSessions] = useState([]);
   const [query, setQuery] = useState("");
   const [expandedIds, setExpandedIds] = useState([]);
-  const [clipStatus, setClipStatus] = useState({}); // clip id -> { state: "busy" | "done" | "failed", message }
+  const [clipStatus, setClipStatus] = useState({}); // clip id -> { state: "busy" | "done" | "failed", percent, message }
   const searchTimer = useRef(null);
   const [clips, setClips] = useState({});
   const [loading, setLoading] = useState(true);
@@ -206,7 +224,12 @@ export default function ClipDownloader() {
     setClipStatus((prev) => ({ ...prev, [clip.id]: { state: "busy" } }));
     try {
       const num = String(index + 1).padStart(2, "0");
-      await saveClipToDisk(clip, `clip_${num}_${sanitizeName(session.topic_name)}.mp4`);
+      await saveClipToDisk(clip, `clip_${num}_${sanitizeName(session.topic_name)}.mp4`, (percent) =>
+        setClipStatus((prev) =>
+          // A late answer must not bring a finished clip back to "busy"
+          prev[clip.id]?.state === "busy" ? { ...prev, [clip.id]: { state: "busy", percent } } : prev
+        )
+      );
       setClipStatus((prev) => ({ ...prev, [clip.id]: { state: "done" } }));
       return true;
     } catch (err) {
@@ -221,17 +244,29 @@ export default function ClipDownloader() {
 
     setDownloading(session.id);
     setNotification(null);
+    setDownloadProgress({ current: 0, total: sessionClips.length });
     let successCount = 0;
+    let finished = 0;
+    let nextStart = 0;
 
-    for (let i = 0; i < sessionClips.length; i++) {
-      setDownloadProgress({ current: i + 1, total: sessionClips.length });
-      if (await downloadClip(session, sessionClips[i], i)) successCount++;
-
-      // Delay between downloads to avoid browser blocking
-      if (i < sessionClips.length - 1) {
-        await new Promise((r) => setTimeout(r, 1500));
+    // Starts are spread out, so neither the browser nor the sites block them
+    async function work(queue) {
+      while (queue.length) {
+        const { clip, i } = queue.shift();
+        const wait = nextStart - Date.now();
+        nextStart = Math.max(nextStart, Date.now()) + START_GAP_MS;
+        if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+        if (await downloadClip(session, clip, i)) successCount++;
+        setDownloadProgress({ current: ++finished, total: sessionClips.length });
       }
     }
+
+    // Instagram stays one at a time, because it uses your login and blocks quickly
+    const all = sessionClips.map((clip, i) => ({ clip, i }));
+    const isInstagram = ({ clip }) => clip.platform === "Instagram";
+    const instagram = all.filter(isInstagram);
+    const others = all.filter((item) => !isInstagram(item));
+    await Promise.all([work(instagram), ...Array.from({ length: PARALLEL_DOWNLOADS }, () => work(others))]);
 
     setDownloading(null);
     setDownloadProgress({ current: 0, total: 0 });
@@ -499,7 +534,8 @@ export default function ClipDownloader() {
                               style={{ padding: "0.5rem 0.75rem", fontSize: "0.75rem" }}
                             >
                               {status?.state === "busy" ? (
-                                <><span className="spinner" style={{ width: 14, height: 14 }} /> Downloading</>
+                                <><span className="spinner" style={{ width: 14, height: 14 }} />
+                                  {status.percent == null ? "Finding video" : status.percent < 100 ? `${status.percent}%` : "Finishing"}</>
                               ) : status?.state === "done" ? (
                                 "✅ Downloaded"
                               ) : status?.state === "failed" ? (

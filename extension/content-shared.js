@@ -1,7 +1,7 @@
 // ==========================
 // RankFlow — shared content script helpers
 // ==========================
-// Loaded before the YouTube, Reddit and Facebook scripts (see manifest.json).
+// Loaded before the YouTube, Reddit, Facebook and Instagram scripts (see manifest.json).
 
 const RankFlow = (() => {
   "use strict";
@@ -55,6 +55,58 @@ const RankFlow = (() => {
     });
   }
 
+  // ---- Site icons ----
+
+  // Each icon is a list of [svg tag, attributes], drawn in a 24x24 box
+  const ICONS = {
+    YouTube: [
+      ["rect", { x: 1, y: 4.5, width: 22, height: 15, rx: 4.5, fill: "#FF0000" }],
+      ["path", { d: "M10 8.6v6.8l5.8-3.4z", fill: "#fff" }],
+    ],
+    Facebook: [
+      ["circle", { cx: 12, cy: 12, r: 11, fill: "#1877F2" }],
+      ["path", { d: "M13.6 23v-8h2.7l.5-3.3h-3.2V9.6c0-1 .5-1.8 1.9-1.8h1.4V5c-.3 0-1.3-.2-2.4-.2-2.6 0-4.2 1.5-4.2 4.3v2.6H7.4V15h2.9v8z", fill: "#fff" }],
+    ],
+    Instagram: [
+      ["rect", { x: 1, y: 1, width: 22, height: 22, rx: 6, fill: "#E1306C" }],
+      ["rect", { x: 5, y: 5, width: 14, height: 14, rx: 4.2, fill: "none", stroke: "#fff", "stroke-width": 1.8 }],
+      ["circle", { cx: 12, cy: 12, r: 3.3, fill: "none", stroke: "#fff", "stroke-width": 1.8 }],
+      ["circle", { cx: 16.1, cy: 7.9, r: 1.1, fill: "#fff" }],
+    ],
+    Reddit: [
+      ["circle", { cx: 12, cy: 12, r: 11, fill: "#FF4500" }],
+      ["path", { d: "M12 9.5l1-4 3 .7", fill: "none", stroke: "#fff", "stroke-width": 1.2, "stroke-linecap": "round" }],
+      ["circle", { cx: 16.6, cy: 6.4, r: 1.3, fill: "#fff" }],
+      ["circle", { cx: 5.8, cy: 11.8, r: 1.7, fill: "#fff" }],
+      ["circle", { cx: 18.2, cy: 11.8, r: 1.7, fill: "#fff" }],
+      ["ellipse", { cx: 12, cy: 13.7, rx: 6.3, ry: 4.4, fill: "#fff" }],
+      ["circle", { cx: 9.6, cy: 13, r: 1.1, fill: "#FF4500" }],
+      ["circle", { cx: 14.4, cy: 13, r: 1.1, fill: "#FF4500" }],
+      ["path", { d: "M9.7 15.6c1.3 1 3.3 1 4.6 0", fill: "none", stroke: "#FF4500", "stroke-width": 0.9, "stroke-linecap": "round" }],
+    ],
+  };
+
+  function createIcon(platform) {
+    const make = (tag, attributes) => {
+      const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [name, value] of Object.entries(attributes)) el.setAttribute(name, value);
+      return el;
+    };
+    const svg = make("svg", { viewBox: "0 0 24 24", class: "rf-site-icon", "aria-hidden": "true" });
+    svg.append(...ICONS[platform].map(([tag, attributes]) => make(tag, attributes)));
+    return svg;
+  }
+
+  // Shows "Save Clip" with the icon of the site, or the saved text
+  function setButtonLabel(btn, platform, saved) {
+    const long = !btn.classList.contains("rf-card-btn");
+    const text = (saved ? "✅ Saved" : "Save Clip") + (long ? " to RankFlow" : "");
+    btn.classList.toggle("rf-saved", saved);
+    if (btn.textContent === text) return; // unchanged, so do not disturb the page
+    if (saved) btn.textContent = text;
+    else btn.replaceChildren(createIcon(platform), text);
+  }
+
   // ---- Save button ----
 
   /**
@@ -71,9 +123,7 @@ const RankFlow = (() => {
     btn.rfSync = () => {
       if (busy) return;
       const saved = savedClips.has(getUrl());
-      const label = saved ? "✅ Saved" : "💾 Save Clip";
-      if (btn.textContent !== label) btn.textContent = label;
-      btn.classList.toggle("rf-saved", saved);
+      setButtonLabel(btn, platform, saved);
       btn.title = saved ? "Click to remove from RankFlow" : "Save to your RankFlow session";
     };
 
@@ -178,5 +228,5 @@ const RankFlow = (() => {
       });
   }
 
-  return { parseCount, parseViews, formatCount, createSaveButton, showFloatingButton, hideFloatingButton, start };
+  return { parseCount, parseViews, formatCount, setButtonLabel, createSaveButton, showFloatingButton, hideFloatingButton, start };
 })();
