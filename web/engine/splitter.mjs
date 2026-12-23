@@ -45,9 +45,9 @@ export async function probe(file) {
   return { width: info.streams[0].width, height: info.streams[0].height, duration: Number(info.format.duration) };
 }
 
-async function smallFrames(file, { fps = FPS, seconds = MAX_SECONDS } = {}) {
+async function smallFrames(file, { fps = FPS, seconds = MAX_SECONDS, big = false } = {}) {
   const raw = await run("ffmpeg", [
-    "-v", "error", "-t", String(seconds), "-i", file, "-an",
+    "-v", "error", ...(big ? ["-skip_loop_filter", "all"] : []), "-t", String(seconds), "-i", file, "-an",
     "-vf", `fps=${fps},scale=${W}:${H}:flags=area`, "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
   ]);
   const frames = [];
@@ -187,11 +187,11 @@ function clipBox(frames, clip, box) {
   const all = frames.slice(Math.round(clip.start * FPS) + 1, Math.max(Math.round(clip.start * FPS) + 2, Math.round(clip.end * FPS) - 1));
   const step = Math.max(1, Math.floor(all.length / 12));
   const picked = all.filter((_, i) => i % step === 0);
-  // Dark in at least a third of the row at every moment: a bar, even with text on it
+  // Dark in a good part of the row at every moment: a bar, even with a wide title on it
   const isBar = (count, at) => picked.every((f) => {
     let dark = 0;
     for (let i = 0; i < count; i++) if (f[at(i) * 3 + 1] < 10) dark++;
-    return dark > count * 0.33;
+    return dark > count * 0.28;
   });
   const barFrom = (from, to, test) => {
     const way = from < to ? 1 : -1;
@@ -211,9 +211,9 @@ function clipBox(frames, clip, box) {
   return bottom - top < high * 0.4 ? box : { ...box, top, bottom };
 }
 
-export async function splitVideo(file) {
-  const size = await probe(file);
-  const frames = await smallFrames(file);
+/** "big" reads a sharp video a little quicker. Leaving out frames would be faster still, but then repeats are missed. */
+export async function splitVideo(file, { big = false } = {}) {
+  const [size, frames] = await Promise.all([probe(file), smallFrames(file, { big })]);
   if (frames.length < FPS) throw new Error("This video is too short to split.");
   const box = movingBox(frames);
   const clips = findClips(frames, box);

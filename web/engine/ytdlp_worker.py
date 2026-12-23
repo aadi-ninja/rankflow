@@ -1,7 +1,8 @@
 """Keeps yt-dlp loaded, so a download does not have to wait for it to start.
 
 Reads one JSON object per line:  {"id": "...", "args": [yt-dlp arguments], "info": true}
-Writes one JSON object per line: {"id", "percent"} while loading, then
+Writes one JSON object per line: {"id", "percent"} while loading,
+{"id", "file": "..."} when a file is complete, and at the end
 {"id", "ok": true, "info": {...}} or {"id", "ok": false, "error": "..."}
 """
 import json
@@ -48,6 +49,8 @@ def work(job):
         if percent > highest:
             highest = min(percent, 100)
             answer({"id": job["id"], "percent": highest})
+        if state.get("status") == "finished":
+            answer({"id": job["id"], "file": state.get("filename")})
 
     try:
         options = yt_dlp.parse_options(["--ignore-config", *job["args"]])

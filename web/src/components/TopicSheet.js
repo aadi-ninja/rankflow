@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Icon, LoadingShots, Sheet, VideoCard, formatNumber, timeAgo, useToast } from "@/components/ui";
 import { useApp } from "@/lib/app";
+import { loadEarly } from "@/lib/finder";
 import { daysOld, madeBefore, searchTopic, titlePrompt } from "@/lib/radar";
 import { sameTopic, topicName, topicWords } from "@/lib/topics";
 import { useStore } from "@/lib/useStore";
@@ -55,7 +56,12 @@ function Topic({ topic, onClose }) {
   const recent = about.filter((v) => daysOld(v.publishedAt) <= 30);
   const planned = (plan || []).find((p) => p.status !== "posted" && sameTopic(p.topic, name));
 
-  const toggle = (id) => setPicked((all) => (all.includes(id) ? all.filter((x) => x !== id) : all.length < MOST_PICKED ? [...all, id] : all));
+  function toggle(video) {
+    if (picked.includes(video.id)) return setPicked(picked.filter((id) => id !== video.id));
+    if (picked.length >= MOST_PICKED) return;
+    setPicked([...picked, video.id]);
+    loadEarly([video.url]);
+  }
 
   async function copyPrompt() {
     await navigator.clipboard.writeText(titlePrompt(name, { channel: mine[0], uploads: uploads || {}, others: about }));
@@ -103,7 +109,7 @@ function Topic({ topic, onClose }) {
       {videos.length ? (
         <div className="grid-shots">
           {videos.map((v) => (
-            <VideoCard key={v.id} video={v} picked={picked.includes(v.id)} onPick={() => toggle(v.id)}>
+            <VideoCard key={v.id} video={v} picked={picked.includes(v.id)} onPick={() => toggle(v)}>
               <a className="small text-muted underline underline-offset-4 decoration-line hover:text-text" href={v.url} target="_blank" rel="noopener noreferrer">Watch</a>
             </VideoCard>
           ))}

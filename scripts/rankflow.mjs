@@ -5,6 +5,7 @@
 import { spawn, spawnSync } from "child_process";
 import { createHash } from "crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "fs";
+import { connect } from "net";
 import path from "path";
 import { fileURLToPath } from "url";
 
@@ -17,7 +18,9 @@ const ADDRESS = `http://localhost:${PORT}`;
 const DAY = 20 * 60 * 60 * 1000;
 
 const say = (text) => console.log(`  ${text}`);
-const stop = (text) => { console.log(`\n  ${text}\n`); process.exit(1); };
+class Stopped extends Error {}
+const stop = (text) => { console.log(`\n  ${text}\n`); throw new Stopped(); };
+process.on("uncaughtException", (err) => { if (!(err instanceof Stopped)) console.error(err); process.exitCode = 1; });
 const readNotes = () => { try { return JSON.parse(readFileSync(NOTES, "utf8")); } catch { return {}; } };
 const notes = readNotes();
 const note = (change) => { mkdirSync(TOOLS, { recursive: true }); writeFileSync(NOTES, JSON.stringify(Object.assign(notes, readNotes(), change), null, 2)); };
@@ -137,21 +140,44 @@ function update() {
 
 // ── Start ──
 
-const answers = (page) => fetch(ADDRESS + page, { signal: AbortSignal.timeout(3000) }).then((r) => r.text(), () => null);
+// Two clicks on the icon must not prepare everything twice at the same time
+const LOCK = path.join(TOOLS, "starting");
+const isAlive = (id) => { try { process.kill(id, 0); return true; } catch { return false; } };
+function lock() {
+  mkdirSync(TOOLS, { recursive: true });
+  const other = existsSync(LOCK) && Date.now() - statSync(LOCK).mtimeMs < 20 * 60 * 1000 ? Number(readFileSync(LOCK, "utf8")) : 0;
+  if (other && other !== process.pid && other !== process.ppid && isAlive(other)) return false;
+  writeFileSync(LOCK, String(process.pid));
+  process.on("exit", unlock);
+  return true;
+}
+const unlock = () => { try { if (Number(readFileSync(LOCK, "utf8")) === process.pid) rmSync(LOCK); } catch { /* already gone */ } };
+
+const answers = (page) => fetch(ADDRESS + page, { headers: { Connection: "close" }, signal: AbortSignal.timeout(20000) }).then((r) => r.text(), () => null);
+// Windows lets two programs share a port in some cases, so look before starting
+const isTaken = (host) => new Promise((resolve) => {
+  const line = connect({ port: PORT, host, timeout: 1500 });
+  const end = (taken) => () => { line.destroy(); resolve(taken); };
+  line.on("connect", end(true)).on("error", end(false)).on("timeout", end(false));
+});
 const openBrowser = () => { if (!process.env.RANKFLOW_QUIET) spawn("cmd", ["/c", "start", "", ADDRESS], { windowsHide: true }); };
 
 async function start(what) {
-  const running = await answers("/api/store?names=plan");
-  if (running?.startsWith("{")) { say("RankFlow is already open."); openBrowser(); return; }
-  if (running !== null) stop(`Another program uses ${ADDRESS}. If that is the old RankFlow, close its window and start this one again.`);
-  if (update()) { again(what); process.exit(); }
+  if ((await Promise.all(["127.0.0.1", "::1"].map(isTaken))).includes(true)) {
+    if ((await answers("/api/store?names=plan"))?.startsWith('{"')) { say("RankFlow is already open."); openBrowser(); return true; }
+    stop(`Another program uses ${ADDRESS}. If that is the old RankFlow, close its\n  black window (or press Ctrl+C in it) and start this one again.`);
+  }
+  if (!lock()) { say("RankFlow is already starting in another window."); return false; }
+  if (update()) { again(what); return false; } // the new version did the rest
   if (!prepare()) stop("RankFlow could not be prepared. Check your internet connection and start it again.");
   const server = spawn(process.execPath, [path.join(WEB, "node_modules", "next", "dist", "bin", "next"), "start", "-p", PORT, "-H", "localhost"], { cwd: WEB, stdio: ["ignore", "ignore", "inherit"] });
   server.on("exit", (code) => stop(`RankFlow stopped${code ? ` (${code})` : ""}.`));
   for (let i = 0; i < 120 && !(await answers("/")); i++) await new Promise((r) => setTimeout(r, 250));
+  unlock();
   say(`RankFlow is open at ${ADDRESS}`);
   say("Keep this window open. Close it to stop RankFlow.");
   openBrowser();
+  return true;
 }
 
 function desktopIcon() {
@@ -169,8 +195,7 @@ function desktopIcon() {
 const what = process.argv[2] || "start";
 if (what === "prepare") process.exit(prepare() ? 0 : 1);
 if (!process.env.RANKFLOW_UPDATED) console.log("\n  RankFlow\n");
-await start(what);
-if (what === "setup") {
+if ((await start(what)) && what === "setup") {
   desktopIcon();
   console.log(`
   One last step, only once, for the save buttons:

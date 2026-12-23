@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Empty, Icon, PageHead, Picture, Spinner, formatNumber, timeAgo, useToast } from "@/components/ui";
+import { Empty, Icon, PageHead, Picture, Spinner, formatNumber, plural, timeAgo, useToast } from "@/components/ui";
 import { useApp } from "@/lib/app";
+import { askFinder, loadEarly } from "@/lib/finder";
 import { saveClip, useLibrary } from "@/lib/library";
 import { detectPlatform } from "@/lib/platforms";
 import { topicName } from "@/lib/topics";
@@ -15,12 +16,6 @@ const LENS_GAP_MS = 900;
 const findLinks = (text) => [...new Set((text.match(/https?:\/\/[^\s,<>"']+/g) || []).filter(detectPlatform))].slice(0, MAX_LINKS);
 const pictureUrl = (p, extra = "") => `/api/clip-finder/picture?key=${p.key}&at=${p.at}${extra}`;
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-const post = async (path, body) => {
-  const res = await fetch(`/api/clip-finder${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
-  const answer = await res?.json().catch(() => null);
-  if (!res?.ok) throw new Error(answer?.error || "RankFlow did not answer. Is it still running?");
-  return answer;
-};
 
 export default function ClipFinder({ active }) {
   const { links } = useApp();
@@ -35,7 +30,7 @@ export default function ClipFinder({ active }) {
   const start = useCallback(async (urls) => {
     setStarting(true);
     try {
-      const answer = await post("", { urls });
+      const answer = await askFinder("", { urls });
       const id = answer.keys.join(",");
       setJob({ id, ...answer });
       setText("");
@@ -49,6 +44,14 @@ export default function ClipFinder({ active }) {
       setStarting(false);
     }
   }, [setRecent, toast]);
+
+  // A pasted link starts loading right away
+  const pasted = ready.join(" ");
+  useEffect(() => {
+    if (!pasted) return;
+    const timer = setTimeout(() => loadEarly(pasted.split(" ")), 250);
+    return () => clearTimeout(timer);
+  }, [pasted]);
 
   // Links that came from another page
   useEffect(() => {
@@ -200,7 +203,7 @@ function Results({ job, notes, change, active, onRetry, onBack }) {
         : working.length ? `Working on ${working.length} of ${job.videos.length} videos.` : "Looking for clips they share."}
       >
         {!job.done && <Spinner />}
-        <button className="btn btn-main" disabled={!next.length} onClick={openNext}><Icon name="out" />Open {fresh.length ? "next " : ""}{next.length} in Google Lens</button>
+        <button className="btn btn-main" disabled={!next.length} onClick={openNext}><Icon name="out" />Open {fresh.length ? "next " : ""}{next.length || ""} in Google Lens</button>
       </PageHead>
 
       {(working.length > 0 || failed.length > 0) && (
@@ -265,11 +268,11 @@ function ClipCard({ clip, total, active, hasKey, lens, opened, onLens, topic, ch
   async function search() {
     setFound({ busy: true });
     try {
-      const result = await post("/search", { ...picture, nolist: choice.noList });
+      const result = await askFinder("/search", { ...picture, nolist: choice.noList });
       setFound(result);
       // Look at each video to see if it really is this clip
       for (const candidate of result.videos.slice(0, 4)) {
-        const checked = await post("/check", { key: clip.key, clip: clip.index, url: candidate.url }).catch((err) => ({ error: err.message }));
+        const checked = await askFinder("/check", { key: clip.key, clip: clip.index, url: candidate.url }).catch((err) => ({ error: err.message }));
         setFound((f) => ({ ...f, videos: f.videos.map((v) => (v.url === candidate.url ? { ...v, checked } : v)) }));
       }
     } catch (err) {
@@ -363,7 +366,7 @@ function Sources({ found, topic, onSaved }) {
         ))}
       </ul>
       {found.pages.length > 0 && (
-        <details className="mt-2 text-muted"><summary>{found.pages.length} other pages</summary>
+        <details className="mt-2 text-muted"><summary>{plural(found.pages.length, "other page")}</summary>
           <ul className="mt-1.5 grid gap-1">{found.pages.map((p) => <li key={p.url}><a className="underline underline-offset-4 line-clamp-1" href={p.url} target="_blank" rel="noopener noreferrer">{p.title || p.url}</a></li>)}</ul>
         </details>
       )}

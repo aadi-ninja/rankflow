@@ -6,13 +6,15 @@ import { existsSync } from "fs";
 import { mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "fs/promises";
 import { cpus } from "os";
 import path from "path";
-import { run } from "../../../engine/splitter.mjs";
+import { probe, run } from "../../../engine/splitter.mjs";
 import { DATA } from "./store";
 import { ytDlp } from "./ytdlp";
 
 const FOLDER = path.join(DATA, "finder");
 const KEEP_VIDEOS = 60;
-const VERSION = 2; // raise when the splitter changes, so saved results are made again
+const VERSION = 3; // raise when the splitter changes, so saved results are made again
+const SHARP = "bv*[vcodec^=avc1]/bv*/b"; // only the picture, 720 lines are enough to search with
+const TINY = ["133", "160", "134"]; // YouTube's 240, 144 and 360 lines
 const FAST_YOUTUBE = ["--extractor-args", "youtube:player_client=visionos"];
 
 // ── Background threads ──
@@ -64,6 +66,7 @@ const videos = (globalThis.rankflowVideos ??= new Map()); // key -> { state, per
 export const isKey = (key) => /^[a-f0-9]{16}$/.test(key || "");
 const keyOf = (url) => createHash("sha256").update(cleanLink(url)).digest("hex").slice(0, 16);
 export const videoFile = (key) => path.join(FOLDER, key, "video.mp4");
+const tinyFile = (key) => path.join(FOLDER, key, "tiny.mp4");
 
 // The same video has many links: youtu.be/ID, /shorts/ID, watch?v=ID&t=3s
 function cleanLink(link) {
@@ -100,27 +103,37 @@ async function work(key, video) {
   await mkdir(folder, { recursive: true });
   try {
     video.state = "loading";
-    // Only the picture is needed, and 720 lines are enough to search with
-    const args = ["--no-playlist", "--playlist-items", "1", "--match-filter", "duration<=?600",
-      "-f", "bv*[vcodec^=avc1]/bv*/b", "-S", "res:720", "--remux-video", "mp4", "-o", path.join(folder, "video.%(ext)s")];
-    const onProgress = (percent) => { video.percent = percent; };
     const youtube = video.url.includes("youtube.com/");
-    const about = await ytDlp([...args, ...(youtube ? FAST_YOUTUBE : []), "--", video.url], { onProgress, timeoutMs: 120000 })
+    // YouTube also has a tiny version. The cuts are found in that one while the
+    // sharp one is still loading.
+    let tiny = null; // { name, split }
+    const onFile = (file) => {
+      const name = path.basename(file);
+      if (tiny || !TINY.includes(path.parse(name).name)) return;
+      video.state = "splitting";
+      tiny = { name, split: inBackground("split", { file: path.join(folder, name) }).catch(() => null) };
+    };
+    const args = ["--no-playlist", "--playlist-items", "1", "--match-filter", "duration<=?600",
+      "-f", youtube ? `${TINY.join("/")},${SHARP}` : SHARP, "-S", "res:720", "--remux-video", "mp4", "-o", path.join(folder, "%(format_id)s.%(ext)s")];
+    const options = { onProgress: (percent) => { video.percent = percent; }, onFile, timeoutMs: 120000 };
+    const about = await ytDlp([...args, ...(youtube ? FAST_YOUTUBE : []), "--", video.url], options)
       .catch((err) => {
-        if (!youtube || err.timedOut || /robot|private|no longer/.test(err.message)) throw err;
-        return ytDlp([...args, "--", video.url], { onProgress, timeoutMs: 120000 });
+        if (!youtube || err.timedOut || /break|private|no longer/.test(err.message)) throw err;
+        return ytDlp([...args, "--", video.url], options);
       });
-    if (!existsSync(videoFile(key))) {
-      const other = (await readdir(folder)).find((f) => f.startsWith("video."));
-      if (!other) throw new Error("This video is longer than 10 minutes, or has no picture.");
-      await rename(path.join(folder, other), videoFile(key));
-    }
+    const files = await readdir(folder);
+    const sharp = files.find((f) => f !== tiny?.name) || files[0];
+    if (!sharp) throw new Error("This video is longer than 10 minutes, or has no picture.");
     video.state = "splitting";
-    const { frames, frameSize, ...split } = await inBackground("split", { file: videoFile(key) });
+    const [size, early] = await Promise.all([probe(path.join(folder, sharp)), tiny?.split]);
+    const { frames, frameSize, ...split } = early || await inBackground("split", { file: path.join(folder, sharp), big: true });
+    // Nobody reads the files now, so they can get their final names
+    await rename(path.join(folder, sharp), videoFile(key));
+    if (tiny && tiny.name !== sharp) await rename(path.join(folder, tiny.name), tinyFile(key)).catch(() => {});
     video.frames = Promise.resolve({ frames, frameSize });
     video.info = {
       version: VERSION, key, url: video.url, title: about.title || "", by: about.channel || about.uploader || "",
-      views: about.view_count ?? null, credits: findCredits(about.description, about.channel || about.uploader), ...split,
+      views: about.view_count ?? null, credits: findCredits(about.description, about.channel || about.uploader), ...enlarge(split, size),
     };
     await writeFile(path.join(folder, "info.json"), JSON.stringify(video.info));
     tidy().catch(() => {});
@@ -128,6 +141,16 @@ async function work(key, video) {
     await rm(folder, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
     throw err;
   }
+}
+
+// The cuts were found in the tiny version, but pictures come from the sharp one
+function enlarge(split, { width, height }) {
+  const even = (n) => Math.floor(n / 2) * 2;
+  const larger = ({ x, y, w, h }) => ({
+    x: even((x / split.width) * width), y: even((y / split.height) * height),
+    w: even((w / split.width) * width), h: even((h / split.height) * height),
+  });
+  return { ...split, width, height, crop: larger(split.crop), clips: split.clips.map((c) => ({ ...c, crop: larger(c.crop) })) };
 }
 
 // Many ranking videos name the people whose clips they used
@@ -145,7 +168,8 @@ const used = (globalThis.rankflowUsed ??= new Set());
 // once, no matter how many comparisons wait for it
 async function framesOf(key) {
   const video = videos.get(key);
-  video.frames ??= inBackground("split", { file: videoFile(key) }).then(({ frames, frameSize }) => ({ frames, frameSize }));
+  const tiny = existsSync(tinyFile(key));
+  video.frames ??= inBackground("split", { file: tiny ? tinyFile(key) : videoFile(key), big: !tiny }).then(({ frames, frameSize }) => ({ frames, frameSize }));
   used.delete(key);
   used.add(key);
   for (const old of [...used].slice(0, -KEEP_FRAMES)) {

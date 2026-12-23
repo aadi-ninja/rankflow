@@ -5,8 +5,8 @@ import { SAME_CLIP, clearPictures, prepare, similarity } from "./matcher.mjs";
 
 const TASKS = {
   // One video: where its clips are, and the clearest moments of each
-  async split({ file }) {
-    const { frames, ...video } = await splitVideo(file);
+  async split({ file, big }) {
+    const { frames, ...video } = await splitVideo(file, { big });
     const shared = new Uint8Array(new SharedArrayBuffer(frames.length * frames[0].length));
     frames.forEach((f, i) => shared.set(f, i * f.length));
     for (const clip of video.clips) clip.pictures = clearPictures(framesOf(frames, clip), video, clip.start);

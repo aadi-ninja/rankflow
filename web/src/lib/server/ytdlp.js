@@ -10,6 +10,7 @@ import { createInterface } from "readline";
 const ROOT = /* turbopackIgnore: true */ process.cwd();
 const TIMEOUT_MS = 5 * 60 * 1000;
 const COPIES = 3;
+const PAUSE_MS = 5 * 60 * 1000; // after "too many requests" from YouTube
 
 // tools/ holds RankFlow's own yt-dlp, kept up to date by Start-RankFlow.bat
 function tool(name) {
@@ -17,7 +18,7 @@ function tool(name) {
   return existsSync(own) ? own : name;
 }
 
-const state = (globalThis.rankflowYtDlp ??= { workers: [], jobs: new Map(), next: 1 });
+const state = (globalThis.rankflowYtDlp ??= { workers: [], jobs: new Map(), next: 1, pausedUntil: 0 });
 
 /** Loads the copies one after the other, so starting RankFlow stays quick. */
 export async function warmUp() {
@@ -65,6 +66,7 @@ function startWorker() {
       const job = state.jobs.get(message.id);
       if (!job) return;
       if (message.percent != null) return job.onProgress?.(message.percent);
+      if (message.file) return job.onFile?.(message.file);
       state.jobs.delete(message.id);
       if (message.ok) job.resolve(message.info);
       else job.reject(new Error(message.error));
@@ -77,12 +79,27 @@ function startWorker() {
   return worker;
 }
 
-/** Runs yt-dlp and returns what it knows about the video. */
-export async function ytDlp(args, { onProgress, timeoutMs = TIMEOUT_MS } = {}) {
+/** Runs yt-dlp and returns what it knows about the video. onFile hears about files that are complete before the rest is. */
+export async function ytDlp(given, { onProgress, onFile, timeoutMs = TIMEOUT_MS } = {}) {
+  // Sometimes a connection goes silent. Try again after 6 seconds, not after 20.
+  const args = ["--socket-timeout", "6", ...given];
+  const youtube = /(^|\.)(youtube\.com|youtu\.be)\//.test(String(args.at(-1)).replace(/^https?:\/\//, ""));
+  const minutes = Math.ceil((state.pausedUntil - Date.now()) / 60000);
+  if (youtube && minutes > 0) throw new Error(`YouTube wants a break. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`);
+  try {
+    return await download(args, { onProgress, onFile, timeoutMs });
+  } catch (err) {
+    // Asking again right away would only make the break longer
+    if (youtube && err.tooMany) state.pausedUntil = Date.now() + PAUSE_MS;
+    throw err;
+  }
+}
+
+async function download(args, { onProgress, onFile, timeoutMs }) {
   const worker = pickWorker();
   if (!worker.broken && (await worker.ready)) {
     try {
-      return await ask(worker, args, onProgress, timeoutMs);
+      return await ask(worker, args, { onProgress, onFile }, timeoutMs);
     } catch (err) {
       if (!err.stopped) throw fail(err);
     }
@@ -90,7 +107,7 @@ export async function ytDlp(args, { onProgress, timeoutMs = TIMEOUT_MS } = {}) {
   return runOnce(args, onProgress, timeoutMs);
 }
 
-function ask(worker, args, onProgress, timeoutMs) {
+function ask(worker, args, listeners, timeoutMs) {
   const id = String(state.next++);
   worker.busy++;
   return new Promise((resolve, reject) => {
@@ -100,7 +117,7 @@ function ask(worker, args, onProgress, timeoutMs) {
       reject(Object.assign(new Error("The download took too long."), { timedOut: true }));
     }, timeoutMs);
     const done = (finish) => (value) => { clearTimeout(timer); worker.busy--; finish(value); };
-    state.jobs.set(id, { worker, onProgress, resolve: done(resolve), reject: done(reject) });
+    state.jobs.set(id, { worker, ...listeners, resolve: done(resolve), reject: done(reject) });
     // Arguments go in as a list, never through a shell, so a link cannot run commands
     worker.child.stdin.write(JSON.stringify({ id, args }) + "\n");
   });
@@ -143,11 +160,11 @@ function runOnce(args, onProgress, timeoutMs) {
 function fail(err) {
   if (err.timedOut) return err;
   console.error("[yt-dlp]", err.message.slice(-400));
-  return new Error(explain(err.message));
+  return Object.assign(new Error(explain(err.message)), { tooMany: /not a bot|\b429\b/i.test(err.message) });
 }
 
 function explain(text) {
-  if (/not a bot/i.test(text)) return "YouTube wants to check that you are not a robot. Wait a few minutes and try again.";
+  if (/not a bot/i.test(text)) return "YouTube got too many requests and wants a break. Try again in about 5 minutes.";
   if (/log ?in|cookies|authenticat|private|members-only/i.test(text)) return "This video is private or needs a login.";
   if (/unavailable|removed|deleted|404/i.test(text)) return "This video is no longer available.";
   if (/403|429|blocked/i.test(text)) return "The site refused the download. Try again later.";
