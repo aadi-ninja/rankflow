@@ -1,0 +1,113 @@
+"use client";
+
+// Everything that asks YouTube. A search costs 100 points, everything else 1.
+// YouTube gives every key 10,000 points a day.
+
+const API = "https://www.googleapis.com/youtube/v3/";
+export const DAILY_POINTS = 10000;
+
+// YouTube's day starts at midnight in California
+const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
+
+export function pointsUsed() {
+  try {
+    const { day, used } = JSON.parse(localStorage.getItem("rf_points") || "{}");
+    return day === today() ? used : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function count(points) {
+  try { localStorage.setItem("rf_points", JSON.stringify({ day: today(), used: pointsUsed() + points })); } catch { /* only the counter is lost */ }
+}
+
+async function ask(path, params, apiKey, points = 1) {
+  if (!apiKey) throw new Error("Add your YouTube key in Settings first.");
+  const url = new URL(API + path);
+  for (const [name, value] of Object.entries({ ...params, key: apiKey })) if (value != null) url.searchParams.set(name, value);
+  const res = await fetch(url, { signal: AbortSignal.timeout(20000) }).catch(() => null);
+  if (!res) throw new Error("YouTube did not answer. Check your internet connection.");
+  count(points);
+  if (res.ok) return res.json();
+  const body = await res.json().catch(() => null);
+  const reason = body?.error?.errors?.[0]?.reason || "";
+  if (/quota|rateLimit/i.test(reason + body?.error?.message)) {
+    throw Object.assign(new Error("Today's free YouTube searches are used up. They come back at midnight in California, about 1:30 PM in India. Saved results still work."), { quota: true });
+  }
+  if (/key/i.test(reason) || /API key/i.test(body?.error?.message)) throw new Error("YouTube does not accept your key. Check it in Settings.");
+  throw Object.assign(new Error(body?.error?.message?.replace(/<[^>]*>/g, "") || `YouTube answered with error ${res.status}.`), { status: res.status });
+}
+
+const chunks = (list, size = 50) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
+
+const seconds = (text) => {
+  const [, h = 0, m = 0, s = 0] = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/.exec(text || "") || [];
+  return h * 3600 + m * 60 + +s;
+};
+
+export async function getVideos(ids, apiKey) {
+  const answers = await Promise.all(chunks([...new Set(ids)]).map((part) => ask("videos", { part: "snippet,statistics,contentDetails", id: part.join(","), maxResults: 50 }, apiKey)));
+  return answers.flatMap((a) => a.items || []).map((v) => ({
+    id: v.id,
+    title: v.snippet.title,
+    channelId: v.snippet.channelId,
+    channelTitle: v.snippet.channelTitle,
+    publishedAt: v.snippet.publishedAt,
+    thumbnail: v.snippet.thumbnails?.high?.url || v.snippet.thumbnails?.medium?.url || "",
+    views: Number(v.statistics?.viewCount || 0),
+    seconds: seconds(v.contentDetails?.duration),
+    url: `https://www.youtube.com/shorts/${v.id}`,
+  })).filter((v) => v.seconds <= 183); // Shorts are at most 3 minutes
+}
+
+export async function searchVideos({ q, days, order = "viewCount", max = 50 }, apiKey) {
+  const found = await ask("search", {
+    part: "id", q, type: "video", videoDuration: "short", order, maxResults: max,
+    publishedAfter: days ? new Date(Date.now() - days * 864e5).toISOString() : null,
+  }, apiKey, 100);
+  return (found.items || []).map((i) => i.id?.videoId).filter(Boolean);
+}
+
+const asChannel = (c) => ({
+  id: c.id,
+  title: c.snippet?.title || "",
+  handle: c.snippet?.customUrl || "",
+  picture: c.snippet?.thumbnails?.default?.url || "",
+  startedAt: c.snippet?.publishedAt,
+  subscribers: c.statistics?.hiddenSubscriberCount ? null : Number(c.statistics?.subscriberCount || 0),
+  totalViews: Number(c.statistics?.viewCount || 0),
+  videoCount: Number(c.statistics?.videoCount || 0),
+  uploads: c.contentDetails?.relatedPlaylists?.uploads,
+});
+
+export async function getChannels(ids, apiKey) {
+  const answers = await Promise.all(chunks([...new Set(ids)]).map((part) => ask("channels", { part: "snippet,statistics,contentDetails", id: part.join(","), maxResults: 50 }, apiKey)));
+  return answers.flatMap((a) => a.items || []).map(asChannel);
+}
+
+/** Finds a channel by its link, @name or the link of one of its videos. */
+export async function findChannel(text, apiKey) {
+  const value = text.trim();
+  const id = value.match(/\b(UC[\w-]{22})\b/)?.[1];
+  const video = value.match(/(?:youtu\.be\/|\/shorts\/|[?&]v=)([\w-]{11})/)?.[1];
+  if (id) return (await getChannels([id], apiKey))[0] || null;
+  if (video) {
+    const [found] = await getVideos([video], apiKey);
+    return found ? (await getChannels([found.channelId], apiKey))[0] || null : null;
+  }
+  const name = decodeURIComponent(value.match(/(?:youtube\.com\/)?@([^/?\s]+)/)?.[1] || value.replace(/^.*\//, ""));
+  const answer = await ask("channels", { part: "snippet,statistics,contentDetails", forHandle: `@${name}` }, apiKey);
+  return answer.items?.[0] ? asChannel(answer.items[0]) : null;
+}
+
+/** The newest uploads of a channel, with their views. Costs 2 points. */
+export async function getUploads(channel, apiKey, max = 50) {
+  try {
+    const list = await ask("playlistItems", { part: "contentDetails", playlistId: channel.uploads, maxResults: max }, apiKey);
+    return await getVideos((list.items || []).map((i) => i.contentDetails.videoId), apiKey);
+  } catch (err) {
+    if (err.status === 404) return []; // nothing uploaded yet
+    throw err;
+  }
+}

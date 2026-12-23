@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { spawn } from "child_process";
 import { createReadStream, createWriteStream, existsSync } from "fs";
 import { copyFile, mkdtemp, readdir, rm, stat } from "fs/promises";
 import { tmpdir } from "os";
@@ -7,6 +6,7 @@ import path from "path";
 import { Readable } from "stream";
 import { pipeline } from "stream/promises";
 import { detectPlatform } from "@/lib/platforms";
+import { ytDlp } from "@/lib/server/ytdlp";
 
 const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
 const DOWNLOAD_TIMEOUT_MS = 5 * 60 * 1000;
@@ -222,16 +222,15 @@ async function downloadWithYtDlp(videoUrl, { onProgress, cookieFile, args = [] }
       await copyFile(cookieFile, copy);
       args = [...args, "--cookies", copy];
     }
-    await runYtDlp(
+    await ytDlp(
       [
-        "--no-update", "--no-warnings", "--quiet", "--no-playlist",
-        "--progress", "--newline", "--progress-template", "download:%(progress._percent)s", "--playlist-items", "1",
+        "--no-playlist", "--playlist-items", "1",
         "-f", FORMAT, "-S", "res:1080", "--merge-output-format", "mp4",
         ...args,
         "-o", path.join(dir, "clip.%(ext)s"),
         "--", videoUrl,
       ],
-      onProgress
+      { onProgress, timeoutMs: DOWNLOAD_TIMEOUT_MS }
     );
     if (cookieFile) await rm(path.join(dir, "cookies.txt"), { force: true });
 
@@ -242,50 +241,6 @@ async function downloadWithYtDlp(videoUrl, { onProgress, cookieFile, args = [] }
     await removeFolder(dir);
     throw err;
   }
-}
-
-// Arguments go in as a list, never through a shell, so a link cannot run commands
-function runYtDlp(args, onProgress) {
-  return new Promise((resolve, reject) => {
-    const child = spawn("yt-dlp", args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
-    let stderr = "";
-    let timedOut = false;
-
-    const stop = () => {
-      // On Windows yt-dlp runs as a child of its launcher, so end the whole tree
-      if (process.platform === "win32") spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
-      else child.kill("SIGKILL");
-    };
-    const timer = setTimeout(() => { timedOut = true; stop(); }, DOWNLOAD_TIMEOUT_MS);
-
-    // Picture and sound come one after the other. The picture is nearly all of
-    // the size, so the percentage only ever goes up.
-    let highest = 0;
-    child.stdout.on("data", (d) => {
-      const percent = Math.floor(Math.max(...String(d).split("\n").map((line) => parseFloat(line) || 0)));
-      if (percent > highest) onProgress?.(highest = Math.min(percent, 100));
-    });
-    child.stderr.on("data", (d) => { stderr += d; });
-    child.on("error", (err) => {
-      clearTimeout(timer);
-      reject(new Error(err.code === "ENOENT" ? "yt-dlp is not installed on this computer." : err.message));
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      if (code === 0) return resolve();
-      if (timedOut) return reject(Object.assign(new Error("The download took longer than 5 minutes."), { timedOut }));
-      console.error("[Download] yt-dlp failed:", stderr.slice(-500));
-      reject(new Error(explain(stderr)));
-    });
-  });
-}
-
-function explain(stderr) {
-  if (/log ?in|cookies|authenticat|private|members-only/i.test(stderr)) return "This video is private or needs a login.";
-  if (/unavailable|removed|deleted|404/i.test(stderr)) return "This video is no longer available.";
-  if (/403|429|blocked/i.test(stderr)) return "The site refused the download. Try again later.";
-  if (/unsupported url|no video/i.test(stderr)) return "No video was found at this link.";
-  return "The video could not be downloaded.";
 }
 
 // ── Files ──

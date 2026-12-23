@@ -1,0 +1,109 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import NeedKey from "@/components/NeedKey";
+import { Empty, Icon, PageHead, Picture, Spinner, VideoCard, formatNumber, plural, timeAgo, useToast } from "@/components/ui";
+import { useApp } from "@/lib/app";
+import { daysOld, pickToday, searchMarket, uploadsOf } from "@/lib/radar";
+import { useStore } from "@/lib/useStore";
+
+const dayName = () => new Date().toLocaleDateString("en-CA");
+
+export default function Today() {
+  const { apiKey, keyLoaded, openTopic, go } = useApp();
+  const toast = useToast();
+  const [saved, setSaved] = useStore("today");
+  const [searches] = useStore("searches");
+  const [channels] = useStore("channels");
+  const [uploads] = useStore("uploads");
+  const [plan] = useStore("plan");
+  const [busy, setBusy] = useState(false);
+  const started = useRef(null);
+  const ready = channels !== null;
+
+  // One search a day (800 of the 10,000 free points), then the list is made from it
+  const search = useCallback(async () => {
+    setBusy(true);
+    try {
+      await searchMarket(30, apiKey);
+      setSaved({ day: dayName(), at: Date.now() });
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      setBusy(false);
+    }
+  }, [apiKey, setSaved, toast]);
+
+  useEffect(() => {
+    if (!apiKey || !ready || saved?.day === dayName() || started.current === dayName()) return;
+    started.current = dayName();
+    queueMicrotask(search);
+  }, [apiKey, ready, saved, search]);
+
+  const topics = useMemo(() => (ready ? pickToday({ search: searches["30"], channels, uploads }) : []), [ready, searches, channels, uploads]);
+  const rivals = useMemo(() => (ready
+    ? uploadsOf(channels.filter((c) => !c.mine), uploads).filter((v) => v.times >= 2 && daysOld(v.publishedAt) < 10).sort((a, b) => b.times - a.times).slice(0, 6)
+    : []), [ready, channels, uploads]);
+  const next = (plan || []).filter((p) => p.status !== "posted" && p.date).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 3);
+
+  return (
+    <>
+      <PageHead title="Five topics for today" text={saved?.at ? `Checked ${timeAgo(saved.at)}. Topics you made lately come last.` : undefined}>
+        {apiKey && <button className="btn" onClick={search} disabled={busy}>{busy ? <Spinner /> : <Icon name="refresh" />}Check again</button>}
+      </PageHead>
+
+      {keyLoaded && !apiKey ? <NeedKey /> : topics.length ? (
+        <ol className="grid gap-px bg-line border border-line rounded-[14px] overflow-hidden">
+          {topics.map((t, i) => (
+            <li key={t.topic} className="bg-panel">
+              <button onClick={() => openTopic(t.topic)} className="w-full text-left grid grid-cols-[44px_72px_minmax(0,1fr)] sm:grid-cols-[72px_84px_minmax(0,1fr)_auto] items-center gap-4 sm:gap-5 p-4 hover:bg-raised transition-colors">
+                <span className={`rank text-center text-[56px] sm:text-[84px] ${i === 0 ? "text-mark" : "text-text"}`}>{i + 1}</span>
+                <span className="shot"><Picture src={t.video.thumbnail} eager /></span>
+                <span className="min-w-0">
+                  <span className="heading block !text-[21px]">{t.topic}</span>
+                  <span className="block text-muted mt-1 max-w-[56ch]">{t.reason}</span>
+                  {t.made && <span className="small text-mark block mt-1">You made this {plural(t.made, "day")} ago</span>}
+                </span>
+                <span className="hidden sm:block text-right pr-2">
+                  <span className="heading num block">{formatNumber(t.video.views)}</span>
+                  <span className="small text-muted">views in {plural(Math.max(1, Math.round(daysOld(t.video.publishedAt))), "day")}</span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ol>
+      ) : busy || !ready || !keyLoaded || (apiKey && saved?.day !== dayName()) ? (
+        <div className="grid gap-2" aria-hidden="true">{Array.from({ length: 5 }, (_, i) => <div key={i} className="loading rounded-[14px] h-[140px]" />)}</div>
+      ) : (
+        <Empty title="Nothing stands out today" text="Watch more rival channels, or look through all results yourself.">
+          <button className="btn btn-main" onClick={() => go("channels")}>Add rivals</button>
+          <button className="btn" onClick={() => go("discover")}>Open Discover</button>
+        </Empty>
+      )}
+
+      {rivals.length > 0 && (
+        <section className="mt-12">
+          <h2 className="heading mb-4">Rivals with a hit</h2>
+          <div className="grid-shots">
+            {rivals.map((v) => (
+              <VideoCard key={v.id} video={v} badge={`${v.times < 10 ? v.times.toFixed(1) : Math.round(v.times)}× usual`}>
+                <button className="btn btn-small mt-2.5" onClick={() => openTopic(v.title)}>Look at topic</button>
+              </VideoCard>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {next.length > 0 && (
+        <section className="mt-12">
+          <h2 className="heading mb-3">Next in your plan</h2>
+          <ul className="panel divide-y divide-line">
+            {next.map((p) => (
+              <li key={p.id}><button onClick={() => go("plan")} className="w-full text-left px-4 py-3 flex justify-between gap-4 hover:text-mark"><span className="font-semibold truncate">{p.topic}</span><span className="text-muted num whitespace-nowrap">{new Date(p.date + "T12:00").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })}</span></button></li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
+  );
+}

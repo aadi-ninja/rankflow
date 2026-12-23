@@ -1,6 +1,6 @@
 // Talks to /api/download: starts downloads on the server and follows them.
 
-const POLL_MS = 600;
+const POLL_MS = 250;
 const active = new Map(); // download id -> { onUpdate, resolve, reject }
 
 // One request asks about every running download

@@ -1,0 +1,247 @@
+// The Clip Finder: takes links to ranking videos, splits each one into clips and
+// finds the clips they have in common. Every finished video is kept in
+// data/finder/, so opening it again is instant.
+import { createHash } from "crypto";
+import { existsSync } from "fs";
+import { mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "fs/promises";
+import { cpus } from "os";
+import path from "path";
+import { run } from "../../../engine/splitter.mjs";
+import { DATA } from "./store";
+import { ytDlp } from "./ytdlp";
+
+const FOLDER = path.join(DATA, "finder");
+const KEEP_VIDEOS = 60;
+const VERSION = 2; // raise when the splitter changes, so saved results are made again
+const FAST_YOUTUBE = ["--extractor-args", "youtube:player_client=visionos"];
+
+// ── Background threads ──
+const threads = (globalThis.rankflowThreads ??= { list: [], queue: [], jobs: new Map(), next: 1 });
+const MAX_THREADS = Math.max(1, Math.min(4, Math.floor(cpus().length / 3)));
+
+function inBackground(task, input) {
+  return new Promise((resolve, reject) => {
+    threads.queue.push({ id: threads.next++, task, input, resolve, reject });
+    pump();
+  });
+}
+
+function pump() {
+  while (threads.queue.length) {
+    let thread = threads.list.find((t) => !t.job);
+    if (!thread) {
+      if (threads.list.length >= MAX_THREADS) return;
+      thread = startThread();
+    }
+    thread.job = threads.queue.shift();
+    thread.worker.ref();
+    thread.worker.postMessage({ id: thread.job.id, task: thread.job.task, input: thread.job.input });
+  }
+}
+
+function startThread() {
+  const { Worker } = process.getBuiltinModule("worker_threads");
+  const thread = { job: null, worker: new Worker(path.join(/* turbopackIgnore: true */ process.cwd(), "engine", "worker.mjs")) };
+  const finish = (how, value) => {
+    const { job } = thread;
+    thread.job = null;
+    thread.worker.unref();
+    job?.[how](value);
+    pump();
+  };
+  thread.worker.on("message", ({ result, error }) => (error ? finish("reject", new Error(error)) : finish("resolve", result)));
+  thread.worker.on("error", (err) => {
+    threads.list = threads.list.filter((t) => t !== thread);
+    finish("reject", err);
+  });
+  threads.list.push(thread);
+  return thread;
+}
+
+// ── Videos ──
+const videos = (globalThis.rankflowVideos ??= new Map()); // key -> { state, percent, error, info, frames, done }
+
+export const isKey = (key) => /^[a-f0-9]{16}$/.test(key || "");
+const keyOf = (url) => createHash("sha256").update(cleanLink(url)).digest("hex").slice(0, 16);
+export const videoFile = (key) => path.join(FOLDER, key, "video.mp4");
+
+// The same video has many links: youtu.be/ID, /shorts/ID, watch?v=ID&t=3s
+function cleanLink(link) {
+  const url = new URL(link);
+  const id = url.hostname === "youtu.be" ? url.pathname.slice(1)
+    : url.hostname.endsWith("youtube.com") ? url.searchParams.get("v") || url.pathname.match(/^\/(?:shorts|live|embed)\/([\w-]+)/)?.[1] : null;
+  return id ? `https://www.youtube.com/watch?v=${id}` : url.origin + url.pathname.replace(/\/$/, "");
+}
+
+/** Starts working on a video, or picks up the saved result. Returns its key. */
+export function openVideo(url) {
+  const key = keyOf(url);
+  const known = videos.get(key);
+  if (known && known.state !== "failed") return key;
+  const video = { url: cleanLink(url), state: "waiting", percent: null, error: null, info: null, frames: null };
+  videos.set(key, video);
+  video.done = work(key, video).then(
+    () => { video.state = "ready"; },
+    (err) => { video.state = "failed"; video.error = err.message; }
+  );
+  return key;
+}
+
+async function work(key, video) {
+  const folder = path.join(FOLDER, key);
+  const saved = await readFile(path.join(folder, "info.json"), "utf8").then(JSON.parse).catch(() => null);
+  if (saved?.version === VERSION && existsSync(videoFile(key))) {
+    video.info = saved;
+    const now = new Date();
+    utimes(folder, now, now).catch(() => {});
+    return;
+  }
+  await rm(folder, { recursive: true, force: true });
+  await mkdir(folder, { recursive: true });
+  try {
+    video.state = "loading";
+    // Only the picture is needed, and 720 lines are enough to search with
+    const args = ["--no-playlist", "--playlist-items", "1", "--match-filter", "duration<=?600",
+      "-f", "bv*[vcodec^=avc1]/bv*/b", "-S", "res:720", "--remux-video", "mp4", "-o", path.join(folder, "video.%(ext)s")];
+    const onProgress = (percent) => { video.percent = percent; };
+    const youtube = video.url.includes("youtube.com/");
+    const about = await ytDlp([...args, ...(youtube ? FAST_YOUTUBE : []), "--", video.url], { onProgress, timeoutMs: 120000 })
+      .catch((err) => {
+        if (!youtube || err.timedOut || /robot|private|no longer/.test(err.message)) throw err;
+        return ytDlp([...args, "--", video.url], { onProgress, timeoutMs: 120000 });
+      });
+    if (!existsSync(videoFile(key))) {
+      const other = (await readdir(folder)).find((f) => f.startsWith("video."));
+      if (!other) throw new Error("This video is longer than 10 minutes, or has no picture.");
+      await rename(path.join(folder, other), videoFile(key));
+    }
+    video.state = "splitting";
+    const { frames, frameSize, ...split } = await inBackground("split", { file: videoFile(key) });
+    video.frames = Promise.resolve({ frames, frameSize });
+    video.info = {
+      version: VERSION, key, url: video.url, title: about.title || "", by: about.channel || about.uploader || "",
+      views: about.view_count ?? null, credits: findCredits(about.description, about.channel || about.uploader), ...split,
+    };
+    await writeFile(path.join(folder, "info.json"), JSON.stringify(video.info));
+    tidy().catch(() => {});
+  } catch (err) {
+    await rm(folder, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+    throw err;
+  }
+}
+
+// Many ranking videos name the people whose clips they used
+function findCredits(text = "", own = "") {
+  const names = [...String(text || "").matchAll(/(?<![\w.])@([\w.-]{3,40})/g)].map((m) => m[1].replace(/[.-]+$/, ""));
+  const links = [...String(text || "").matchAll(/https?:\/\/(?:www\.|vm\.)?(?:tiktok|instagram|youtube|reddit|facebook)\.com\/\S+/g)].map((m) => m[0]);
+  const plain = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return [...new Set([...names.filter((n) => plain(n) !== plain(own)).map((n) => "@" + n), ...links])].slice(0, 12);
+}
+
+const KEEP_FRAMES = 16; // about 20 MB per video
+const used = (globalThis.rankflowUsed ??= new Set());
+
+// The small frames are not saved, so a video from an earlier visit is read again,
+// once, no matter how many comparisons wait for it
+async function framesOf(key) {
+  const video = videos.get(key);
+  video.frames ??= inBackground("split", { file: videoFile(key) }).then(({ frames, frameSize }) => ({ frames, frameSize }));
+  used.delete(key);
+  used.add(key);
+  for (const old of [...used].slice(0, -KEEP_FRAMES)) {
+    used.delete(old);
+    if (videos.get(old)) videos.get(old).frames = null;
+  }
+  const small = await video.frames;
+  const { width, height, box, clips } = video.info;
+  return { ...small, key, width, height, box, clips };
+}
+
+async function tidy() {
+  const folders = await Promise.all((await readdir(FOLDER)).map(async (name) => ({ name, at: (await stat(path.join(FOLDER, name))).mtimeMs })));
+  for (const { name } of folders.sort((a, b) => b.at - a.at).slice(KEEP_VIDEOS)) {
+    await rm(path.join(FOLDER, name), { recursive: true, force: true });
+    videos.delete(name);
+  }
+}
+
+// ── Clips that several videos share ──
+const pairs = (globalThis.rankflowPairs ??= new Map()); // "key key" -> { state, shared }
+
+function comparePair(a, b) {
+  const name = [a, b].sort().join(" ");
+  if (pairs.has(name)) return pairs.get(name);
+  const pair = { state: "running", shared: [] };
+  if (pairs.size > 400) pairs.delete(pairs.keys().next().value);
+  pairs.set(name, pair);
+  const [x, y] = name.split(" ");
+  Promise.all([framesOf(x), framesOf(y)])
+    .then(([left, right]) => inBackground("match", { a: left, b: right }))
+    .then((found) => { pair.shared = found.map((f) => ({ a: { key: x, clip: f.a }, b: { key: y, clip: f.b }, score: f.score })); })
+    .catch((err) => { console.error("[Clip Finder]", err.message); pairs.delete(name); })
+    .finally(() => { pair.state = "ready"; });
+  return pair;
+}
+
+/** Everything the page shows about these videos right now. */
+export function progress(keys) {
+  const list = keys.map((key) => {
+    const v = videos.get(key);
+    return v ? { key, url: v.url, state: v.state, percent: v.percent, error: v.error, info: v.state === "ready" ? { ...v.info, version: undefined, box: undefined } : null } : { key, state: "unknown" };
+  });
+  const ready = list.filter((v) => v.state === "ready").map((v) => v.key);
+  const shared = [];
+  let comparing = false;
+  for (let i = 0; i < ready.length; i++) for (let j = i + 1; j < ready.length; j++) {
+    const pair = comparePair(ready[i], ready[j]);
+    if (pair.state === "running") comparing = true;
+    shared.push(...pair.shared);
+  }
+  const busy = list.some((v) => ["waiting", "loading", "splitting"].includes(v.state));
+  return { videos: list, shared, comparing, done: !busy && !comparing };
+}
+
+/** Videos from an earlier visit are known on disk but not in memory. */
+export async function remember(key) {
+  if (videos.has(key)) return true;
+  const saved = await readFile(path.join(FOLDER, key, "info.json"), "utf8").then(JSON.parse).catch(() => null);
+  if (!saved) return false;
+  openVideo(saved.url);
+  await videos.get(key)?.done;
+  return videos.get(key)?.state === "ready";
+}
+
+// ── Pictures ──
+const making = new Map();
+
+/** A picture of a video at one moment, without the title and the black bars. */
+export async function picture(key, second, { small = false, withoutList = false } = {}) {
+  const { clips, crop: whole } = videos.get(key).info;
+  const crop = clips.find((c) => second >= c.start && second < c.end)?.crop || whole;
+  const file = path.join(FOLDER, key, `${second.toFixed(2)}${small ? "s" : ""}${withoutList ? "n" : ""}.jpg`);
+  if (existsSync(file)) return readFile(file);
+  if (!making.has(file)) {
+    const cut = withoutList ? Math.floor(crop.w * 0.15) * 2 : 0;
+    const filter = `crop=${crop.w - cut}:${crop.h}:${crop.x + cut}:${crop.y}${small ? ",scale=360:-2" : ""}`;
+    making.set(file, run("ffmpeg", ["-v", "error", "-y", "-ss", String(second), "-i", videoFile(key), "-frames:v", "1", "-vf", filter, "-q:v", small ? "5" : "2", file])
+      .finally(() => making.delete(file)));
+  }
+  await making.get(file);
+  return readFile(file);
+}
+
+/** Loads another video and tells how well it fits a clip. */
+export async function check(key, clipIndex, url) {
+  const clip = videos.get(key)?.info?.clips[clipIndex];
+  if (!clip) throw new Error("This clip is not open any more.");
+  const other = openVideo(url);
+  await videos.get(other).done;
+  const found = videos.get(other);
+  if (found.state !== "ready") throw new Error(found.error);
+  const [a, b] = await Promise.all([framesOf(key), framesOf(other)]);
+  // Compared with the whole other video, because it may have been cut differently
+  const whole = { start: 0, end: b.frames.length / b.frameSize / 10 };
+  const result = await inBackground("match", { a: { ...a, clips: [clip] }, b: { ...b, clips: [whole] } });
+  const { title, by, views, width, height } = found.info;
+  return { same: result.length > 0, score: result[0]?.score ?? 0, key: other, picture: found.info.clips[0]?.pictures[0] ?? 0, title, by, views, width, height };
+}

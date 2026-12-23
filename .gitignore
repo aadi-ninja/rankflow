@@ -13,3 +13,6 @@ Thumbs.db
 
 # Login cookies used by yt-dlp
 cookies.txt
+
+# RankFlow's own copy of yt-dlp
+tools/

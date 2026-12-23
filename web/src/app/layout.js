@@ -1,26 +1,17 @@
 import "./globals.css";
-import { Inter } from "next/font/google";
+import { Archivo } from "next/font/google";
 
-const inter = Inter({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700", "800"],
-  display: "swap",
-  variable: "--font-inter",
-});
+const archivo = Archivo({ subsets: ["latin"], axes: ["wdth"], style: ["normal", "italic"], display: "swap", variable: "--font-archivo" });
 
 export const metadata = {
-  title: "RankFlow — Trending Rankings & Clip Manager",
-  description:
-    "Find viral ranking topics on YouTube Shorts and manage your clip workflow with ease.",
+  title: "RankFlow",
+  description: "Find ranking topics, get the clips, and plan your Shorts.",
 };
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="en" className={inter.variable}>
-      <body className="antialiased min-h-screen" style={{ fontFamily: "var(--font-inter), 'Inter', system-ui, -apple-system, sans-serif" }}>
-        {children}
-      </body>
+    <html lang="en" className={archivo.variable}>
+      <body>{children}</body>
     </html>
   );
 }
-

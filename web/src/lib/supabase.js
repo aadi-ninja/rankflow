@@ -20,8 +20,10 @@ if (typeof window !== 'undefined' && supabase) {
     const stored = localStorage.getItem(storageKey);
     if (stored) {
       const parsed = JSON.parse(stored);
-      // If the token has expired, clear it so Supabase doesn't keep retrying
-      if (parsed?.expires_at && parsed.expires_at * 1000 < Date.now()) {
+      // A login lasts one hour and then renews itself. Only clear one that cannot
+      // renew any more, so Supabase doesn't keep retrying.
+      const hoursOver = (Date.now() - parsed?.expires_at * 1000) / 36e5;
+      if (parsed?.expires_at && (hoursOver > 24 * 30 || (hoursOver > 0 && !parsed.refresh_token))) {
         localStorage.removeItem(storageKey);
         console.log('[RankFlow] Cleared expired auth token');
       }
