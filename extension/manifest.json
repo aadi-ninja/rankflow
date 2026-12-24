@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "RankFlow",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Save clips from TikTok, YouTube, Instagram, Reddit and Facebook to the library of your team.",
   "permissions": [
     "storage"
@@ -12,7 +12,7 @@
     "https://*.instagram.com/*",
     "https://*.reddit.com/*",
     "https://*.facebook.com/*",
-    "https://*.supabase.co/*",
+    "https://lphcllxmzvyklvulcswc.supabase.co/*",
     "http://localhost:3000/*"
   ],
   "background": {
@@ -29,7 +29,7 @@
   "content_scripts": [
     {
       "matches": ["https://www.tiktok.com/*"],
-      "js": ["content-tiktok.js"],
+      "js": ["content-shared.js", "content-tiktok.js"],
       "css": ["content-styles.css"],
       "run_at": "document_idle"
     },

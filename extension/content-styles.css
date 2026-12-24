@@ -30,19 +30,11 @@
 
 .rf-save-btn.rf-saved {
   background: linear-gradient(135deg, #00CEC9, #00B894);
-  cursor: default;
-  pointer-events: none;
 }
 
-.rf-save-btn.rf-saved:hover {
-  transform: none;
-}
-
-/* YouTube, Reddit, Facebook and Instagram buttons: dark glass like the one on
-   TikTok videos, with the icon of the site. Click again to remove the clip. */
+/* Dark glass, with the icon of the site. Click again to remove the clip. */
 .rf-save-btn.rf-card-btn,
-.rf-float-save,
-.rf-ig-save {
+.rf-float-save {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -61,19 +53,15 @@
 }
 
 .rf-save-btn.rf-card-btn:hover,
-.rf-float-save:hover,
-.rf-ig-save:hover {
+.rf-float-save:hover {
   background: rgba(60, 60, 60, 0.95);
   transform: scale(1.03);
 }
 
 .rf-save-btn.rf-card-btn.rf-saved,
-.rf-float-save.rf-saved,
-.rf-ig-save.rf-saved {
+.rf-float-save.rf-saved {
   background: rgba(24, 64, 38, 0.95);
   border-color: rgba(32, 215, 96, 0.5);
-  cursor: pointer;
-  pointer-events: auto;
 }
 
 .rf-site-icon {
@@ -106,17 +94,19 @@
 }
 
 /* In the corner, when one video is open */
-.rf-float-save,
-.rf-ig-save {
+.rf-float-save {
   position: fixed;
   bottom: 80px;
+  left: 24px;
   z-index: 2147483000;
   padding: 12px 20px;
   font-size: 14px;
 }
 
-.rf-float-save { left: 24px; }
-.rf-ig-save { right: 20px; } /* the left side has Instagram's own menu */
+.rf-float-save.rf-right {
+  left: auto;
+  right: 20px;
+}
 
 /* Floating toolbar at bottom of search pages */
 .rf-toolbar {

@@ -10,6 +10,9 @@ const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBh
 const RANKFLOW = "http://localhost:3000/*";
 
 const VERSION = chrome.runtime.getManifest().version;
+
+// The key is for this part and the popup only, not for the scripts inside the video sites
+chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
 const read = async (name) => (await chrome.storage.local.get(name))[name];
 
 async function ask(path, method = "GET", body) {
@@ -39,7 +42,7 @@ async function call(name, args = {}) {
 
 async function openTopic({ id, topic_name, created_at }) {
   const activeSession = { id, topic_name, created_at };
-  await chrome.storage.local.set({ activeSession, clipCount: 0 });
+  await chrome.storage.local.set({ activeSession });
   tellPages({ type: "SESSION_STARTED", session: activeSession });
   return activeSession;
 }
@@ -49,11 +52,15 @@ async function closeTopic() {
   tellPages({ type: "SESSION_ENDED" });
 }
 
-/** The clips are kept in the database, so a picture inside a clip has to be small. */
+// The picture links of these sites stop working after a few days
+const RUNS_OUT = /^https:\/\/[^/]+\.(tiktokcdn(-us|-eu)?\.com|cdninstagram\.com|fbcdn\.net)\//;
+
+/** A small copy of the picture, to keep in the database. Links that last are kept as they are. */
 async function small(picture) {
-  if (!picture?.startsWith("data:")) return picture || null;
+  if (!/^data:/.test(picture) && !RUNS_OUT.test(picture)) return picture || null;
   try {
-    const image = await createImageBitmap(await (await fetch(picture)).blob());
+    const answer = await fetch(picture, { signal: AbortSignal.timeout(4000) });
+    const image = await createImageBitmap(await answer.blob());
     const size = Math.min(1, 360 / image.width);
     const canvas = new OffscreenCanvas(Math.round(image.width * size), Math.round(image.height * size));
     canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
@@ -64,7 +71,7 @@ async function small(picture) {
       reader.onerror = reject;
       reader.readAsDataURL(blob);
     });
-    return made.length < picture.length ? made : picture;
+    return picture.startsWith("data:") && picture.length < made.length ? picture : made;
   } catch {
     return picture;
   }
@@ -122,8 +129,8 @@ const ANSWERS = {
     await closeTopic();
     return { success: true };
   },
-  SAVE_CLIP: async ({ clip }) => (await call("ext_save_clip", {
-    p_session: await activeId(), p_url: clip.url, p_title: clip.title, p_platform: clip.platform,
+  SAVE_CLIP: async ({ clip, topicId }) => (await call("ext_save_clip", {
+    p_session: topicId || await activeId(), p_url: clip.url, p_title: clip.title, p_platform: clip.platform,
     p_thumbnail: await small(clip.thumbnailUrl), p_views: Math.round(clip.viewCount || 0),
   }))[0],
   DELETE_CLIP: async ({ clipId }) => {
@@ -133,8 +140,15 @@ const ANSWERS = {
   GET_RECENT_CLIPS: async () => call("ext_recent_clips", { p_session: await activeId() }),
 };
 
+/** The popup may ask everything, RankFlow's page and the video sites only what they need. */
+function mayAsk(type, { origin }) {
+  if (origin === location.origin) return Object.hasOwn(ANSWERS, type);
+  if (origin === "http://localhost:3000") return type === "PAGE";
+  return ["GET_SESSION", "SAVE_CLIP", "DELETE_CLIP"].includes(type);
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (!Object.hasOwn(ANSWERS, msg.type)) return false;
+  if (!mayAsk(msg.type, sender)) return false;
   ANSWERS[msg.type](msg).then(sendResponse, (err) => sendResponse({ error: err.message }));
   return true; // the answer comes later
 });

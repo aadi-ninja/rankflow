@@ -1,13 +1,14 @@
 // ==========================
 // RankFlow — shared content script helpers
 // ==========================
-// Loaded before the YouTube, Reddit, Facebook and Instagram scripts (see manifest.json).
+// Loaded before the script of every site (see manifest.json).
 
 const RankFlow = (() => {
   "use strict";
 
-  const savedClips = new Map(); // video url -> clip id
-  let sessionActive = false;
+  let topic = null; // the id of the open topic
+  const savedClips = new Map(); // video url -> clip id, only for the open topic
+  const notes = new Map(); // video url -> what its buttons say while something happens
 
   // ---- Numbers ----
 
@@ -49,10 +50,31 @@ const RankFlow = (() => {
     return response;
   }
 
-  function changeClipCount(by) {
-    chrome.storage.local.get("clipCount", (data) => {
-      chrome.storage.local.set({ clipCount: Math.max(0, (data.clipCount || 0) + by) });
-    });
+  // ---- Videos ----
+
+  // The video that takes up most of the screen
+  function mainVideo() {
+    const onScreen = (v) => {
+      const r = v.getBoundingClientRect();
+      const w = Math.min(r.right, innerWidth) - Math.max(r.left, 0);
+      const h = Math.min(r.bottom, innerHeight) - Math.max(r.top, 0);
+      return Math.max(0, w) * Math.max(0, h);
+    };
+    return [...document.querySelectorAll("video")].sort((a, b) => onScreen(b) - onScreen(a))[0];
+  }
+
+  // A small still from the video, for when there is no picture of it
+  function captureFrame(video) {
+    if (!video?.videoWidth) return "";
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = 360;
+      canvas.height = Math.round((360 * video.videoHeight) / video.videoWidth);
+      canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL("image/jpeg", 0.7);
+    } catch {
+      return "";
+    }
   }
 
   // ---- Site icons ----
@@ -97,17 +119,46 @@ const RankFlow = (() => {
     return svg;
   }
 
-  // Shows "Save Clip" with the icon of the site, or the saved text
-  function setButtonLabel(btn, platform, saved) {
-    const long = !btn.classList.contains("rf-card-btn");
-    const text = (saved ? "✅ Saved" : "Save Clip") + (long ? " to RankFlow" : "");
-    btn.classList.toggle("rf-saved", saved);
+  // Shows the note if there is one, "✅ Saved", or "Save Clip" with the icon of the site
+  function setButtonLabel(btn, platform, saved, note) {
+    const icon = !note && !saved && ICONS[platform];
+    const where = btn.classList.contains("rf-float-save") ? " to RankFlow" : "";
+    const text = note || (saved ? "✅ Saved" : icon ? "Save Clip" : "💾 Save Clip") + where;
+    btn.classList.toggle("rf-saved", saved && !note);
     if (btn.textContent === text) return; // unchanged, so do not disturb the page
-    if (saved) btn.textContent = text;
-    else btn.replaceChildren(createIcon(platform), text);
+    if (icon) btn.replaceChildren(createIcon(platform), text);
+    else btn.textContent = text;
   }
 
   // ---- Save button ----
+
+  const BUTTONS = ".rf-save-btn, .rf-float-save";
+
+  function setNote(url, note) {
+    if (note) notes.set(url, note);
+    else notes.delete(url);
+    document.querySelectorAll(BUTTONS).forEach((btn) => btn.rfSync?.());
+  }
+
+  async function saveOrRemove(url, platform, getClip) {
+    if (!url) throw new Error("Open the video first");
+    const id = savedClips.get(url);
+    if (id) {
+      setNote(url, "⏳ Removing...");
+      await send({ type: "DELETE_CLIP", clipId: id });
+      savedClips.delete(url);
+      return;
+    }
+    setNote(url, "⏳ Saving...");
+    const into = topic; // somebody may choose another topic before the clip is saved
+    const clip = await getClip(url);
+    const saved = await send({
+      type: "SAVE_CLIP",
+      topicId: into,
+      clip: { ...clip, url, platform, title: (clip.title || `${platform} video`).slice(0, 200) },
+    });
+    if (into === topic) savedClips.set(url, saved.id);
+  }
 
   /**
    * getUrl() is asked every time, never remembered: these sites reuse the same
@@ -118,47 +169,25 @@ const RankFlow = (() => {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = className;
-    let busy = false;
 
     btn.rfSync = () => {
-      if (busy) return;
-      const saved = savedClips.has(getUrl());
-      setButtonLabel(btn, platform, saved);
-      btn.title = saved ? "Click to remove from RankFlow" : "Save to your RankFlow session";
+      const url = getUrl(), saved = savedClips.has(url), note = notes.get(url);
+      setButtonLabel(btn, platform, saved, note);
+      btn.title = note || (saved ? "Click to remove from RankFlow" : "Save to the open topic in RankFlow");
     };
 
     btn.addEventListener("click", async (e) => {
       e.preventDefault();
       e.stopPropagation();
-      if (busy) return;
-
       const url = getUrl();
-      if (!url) return;
-      busy = true;
+      if (notes.has(url)) return;
       try {
-        if (savedClips.has(url)) {
-          btn.textContent = "⏳ Removing...";
-          await send({ type: "DELETE_CLIP", clipId: savedClips.get(url) });
-          savedClips.delete(url);
-          changeClipCount(-1);
-        } else {
-          btn.textContent = "⏳ Saving...";
-          const clip = await getClip(url);
-          const saved = await send({
-            type: "SAVE_CLIP",
-            clip: { ...clip, url, platform, title: (clip.title || `${platform} video`).slice(0, 200) },
-          });
-          savedClips.set(url, saved.id);
-          changeClipCount(1);
-        }
+        await saveOrRemove(url, platform, getClip);
       } catch (err) {
-        console.warn("[RankFlow] Could not save clip:", err.message);
-        btn.textContent = "❌ " + err.message;
-        btn.title = err.message;
+        setNote(url, "❌ " + err.message);
         await new Promise((r) => setTimeout(r, 4000));
       }
-      busy = false;
-      btn.rfSync();
+      setNote(url, null);
     });
 
     // Stop the site from also treating the press as a click on the video
@@ -174,7 +203,7 @@ const RankFlow = (() => {
   function showFloatingButton(options) {
     let btn = document.querySelector(".rf-float-save");
     if (!btn) {
-      btn = createSaveButton({ ...options, className: "rf-float-save" });
+      btn = createSaveButton({ className: "rf-float-save", ...options });
       document.body.appendChild(btn);
     }
     btn.rfSync();
@@ -187,15 +216,13 @@ const RankFlow = (() => {
   // ---- Page watching ----
 
   /**
-   * Runs update(sessionActive) now, on session changes, and as the page changes.
+   * Runs update(sessionActive) now, on topic changes, and as the page changes.
    * refreshMs also repeats it on a timer, for changes the page does not announce.
    */
   function start(update, { refreshMs } = {}) {
     const run = () => {
-      update(sessionActive);
-      if (!sessionActive) {
-        document.querySelectorAll(".rf-save-btn, .rf-float-save").forEach((b) => b.remove());
-      }
+      update(!!topic);
+      if (!topic) document.querySelectorAll(BUTTONS).forEach((btn) => btn.remove());
     };
 
     // At most one run per 300ms, however busy the page is
@@ -207,15 +234,14 @@ const RankFlow = (() => {
     };
 
     chrome.runtime.onMessage.addListener((msg) => {
-      if (msg.type === "SESSION_STARTED") sessionActive = true;
-      else if (msg.type === "SESSION_ENDED") sessionActive = false;
-      else return;
+      if (msg.type !== "SESSION_STARTED" && msg.type !== "SESSION_ENDED") return;
+      topic = msg.session?.id || null;
       savedClips.clear();
       run();
     });
 
     send({ type: "GET_SESSION" })
-      .then((session) => { sessionActive = !!session?.id; })
+      .then((session) => { topic = session?.id || null; })
       .catch(() => {})
       .finally(() => {
         run();
@@ -228,5 +254,5 @@ const RankFlow = (() => {
       });
   }
 
-  return { parseCount, parseViews, formatCount, setButtonLabel, createSaveButton, showFloatingButton, hideFloatingButton, start };
+  return { parseCount, parseViews, formatCount, mainVideo, captureFrame, createSaveButton, showFloatingButton, hideFloatingButton, start };
 })();

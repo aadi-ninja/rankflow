@@ -34,16 +34,6 @@
     return r.width >= 180 && r.height >= 140;
   }
 
-  function mainVideo() {
-    const onScreen = (v) => {
-      const r = v.getBoundingClientRect();
-      const w = Math.min(r.right, innerWidth) - Math.max(r.left, 0);
-      const h = Math.min(r.bottom, innerHeight) - Math.max(r.top, 0);
-      return Math.max(0, w) * Math.max(0, h);
-    };
-    return [...document.querySelectorAll("video")].sort((a, b) => onScreen(b) - onScreen(a))[0];
-  }
-
   // Goes outwards from the video until it reaches the caption of its post
   function describe(video) {
     let title = "";
@@ -63,27 +53,13 @@
     return { title, viewCount };
   }
 
-  // A small still from the video. Facebook's own image links stop working after a while.
-  function captureFrame(video) {
-    if (!video?.videoWidth) return "";
-    try {
-      const canvas = document.createElement("canvas");
-      canvas.width = 240;
-      canvas.height = Math.round((240 * video.videoHeight) / video.videoWidth);
-      canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
-      return canvas.toDataURL("image/jpeg", 0.7);
-    } catch {
-      return "";
-    }
-  }
-
   function clipFrom(video) {
     const { title, viewCount } = describe(video);
     const pageTitle = document.title.replace(/^\(\d+\)\s*/, "").replace(/\s*\|\s*Facebook$/, "");
     return {
       title: title || (pageTitle !== "Facebook" ? pageTitle : ""),
       viewCount,
-      thumbnailUrl: captureFrame(video),
+      thumbnailUrl: RankFlow.captureFrame(video), // Facebook's own picture links stop working after a while
     };
   }
 
@@ -128,7 +104,7 @@
       RankFlow.showFloatingButton({
         platform: "Facebook",
         getUrl: pageUrl,
-        getClip: () => clipFrom(mainVideo()),
+        getClip: () => clipFrom(RankFlow.mainVideo()),
       });
     } else {
       RankFlow.hideFloatingButton();

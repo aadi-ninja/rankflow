@@ -1,344 +1,90 @@
 // ==========================
 // RankFlow Content Script — Instagram
 // ==========================
-// Shows a floating "Save Clip" button when viewing a Reel on Instagram DMs or direct Reel page.
+// A floating button wherever a video is on the screen: on a Reel's own page, in the
+// feed and in messages.
 
 (function () {
   "use strict";
 
-  console.log("RankFlow: Instagram content script loaded.");
+  const POST = /\/((?:reels?|p|tv)\/(?!audio\/)[\w-]+)/;
+  const LINKS = "a[href*='/p/'], a[href*='/reel/'], a[href*='/reels/']";
 
-  let sessionActive = false;
-  let sorted = false;
-  const savedUrls = new Map(); // url -> clipId
+  const cleanUrl = (href) => {
+    const post = new URL(href, location.origin).pathname.match(POST);
+    return post ? `https://www.instagram.com/${post[1]}/` : null;
+  };
 
-  function parseCount(text) {
-    if (!text) return 0;
-    const clean = text.toLowerCase().replace(/,/g, "").trim();
-    const match = clean.match(/([\d.]+)\s*(b|m|k)?/);
-    if (!match) return 0;
-    let num = parseFloat(match[1]);
-    const suffix = match[2];
-    if (suffix === "b") num *= 1e9;
-    else if (suffix === "m") num *= 1e6;
-    else if (suffix === "k") num *= 1e3;
-    return Math.floor(num);
+  // The part of the page around the video on the screen
+  const box = () => RankFlow.mainVideo()?.closest('article, [role="dialog"]');
+
+  // In the feed and in messages the address of the page says nothing about the video,
+  // but its post has a link to itself
+  function currentUrl() {
+    const own = cleanUrl(location.href);
+    if (own) return own;
+    const links = [...(box()?.querySelectorAll(LINKS) || []), ...document.querySelectorAll('[role="dialog"] a')];
+    return links.map((a) => cleanUrl(a.href)).find(Boolean) || null;
   }
 
-  // Check initial session state
-  chrome.runtime.sendMessage({ type: "GET_SESSION" }, (session) => {
-    sessionActive = !!(session && session.id);
-    init();
-  });
-
-  // Listen for session changes
-  chrome.runtime.onMessage.addListener((msg) => {
-    if (msg.type === "SESSION_STARTED") {
-      sessionActive = true;
-      checkAndInject();
-    }
-    if (msg.type === "SESSION_ENDED") {
-      sessionActive = false;
-      removeFloatingButton();
-    }
-  });
-
-  function init() {
-    checkAndInject();
-    // Instagram is an SPA, watch for navigation
-    const observer = new MutationObserver(() => {
-      checkAndInject();
-    });
-    observer.observe(document.body, { childList: true, subtree: true });
-  }
-
-  function isReelPage() {
-    const path = window.location.pathname;
-    return (
-      path.includes("/reel/") ||
-      path.includes("/reels/") ||
-      path.includes("/p/") ||
-      // Check if a video is playing (DM view)
-      !!document.querySelector("video")
-    );
-  }
-
-  function checkAndInject() {
-    if (!sessionActive) {
-      removeFloatingButton();
-      return;
-    }
-
-    if (isReelPage() && document.querySelector("video")) {
-      injectFloatingButton();
-    } else {
-      removeFloatingButton();
+  // What Instagram tells every website that wants to show this post
+  async function readPost(url) {
+    try {
+      const res = await fetch(`/api/v1/oembed/?url=${encodeURIComponent(url)}`, { signal: AbortSignal.timeout(3000) });
+      const { title, author_name, thumbnail_url } = await res.json();
+      return { caption: title?.replace(/\s+/g, " ").trim(), author: author_name, picture: thumbnail_url };
+    } catch {
+      return {}; // then what the page shows has to do
     }
   }
 
-  function getCleanUrl() {
-    // 1. If we are on a dedicated post/reel page, just use the canonical URL or window.href
-    if (window.location.pathname.includes("/reel/") || window.location.pathname.includes("/p/")) {
-      return window.location.href.split('?')[0];
-    }
-    
-    // 2. If we are in DMs or a popup modal, the window URL is wrong (e.g. /direct/t/...)
-    // Try to find the time link inside the modal which points to the actual post
-    const timeLink = document.querySelector('article a[href*="/p/"], article a[href*="/reel/"], [role="dialog"] a[href*="/p/"], [role="dialog"] a[href*="/reel/"]');
-    if (timeLink && timeLink.href) {
-      return timeLink.href.split('?')[0];
-    }
-    
-    // Fallback exactly to what the browser says
-    return window.location.href.split('?')[0];
+  // In messages the name at the top is the person who sent the Reel, not its author
+  function shownAuthor() {
+    if (location.pathname.startsWith("/direct")) return "";
+    const names = (box() || document).querySelectorAll('header a[href*="/"] span, header a, h2 a');
+    return [...names].map((el) => el.textContent.trim()).find((name) => name.length > 1) || "";
   }
 
-  function injectFloatingButton() {
-    const url = getCleanUrl();
-
-    let btn = document.querySelector(".rf-ig-save");
-    if (btn) {
-      if (btn.dataset.url === url) return; // Already injected for this URL
-      btn.remove(); // URL changed (e.g. swiped to next reel), remove and recreate
+  // Instagram shows likes, seldom views. The number is next to the heart of the post,
+  // the smaller hearts belong to comments.
+  function readLikes() {
+    const heart = [...(box() || document).querySelectorAll('svg[aria-label="Like"], svg[aria-label="Unlike"]')]
+      .find((svg) => svg.getBoundingClientRect().width >= 20);
+    for (let el = heart?.parentElement, i = 0; el && i < 8; el = el.parentElement, i++) {
+      const number = el.innerText.match(/\d[\d.,]*\s*[KMB]?\b/i);
+      if (number) return RankFlow.parseCount(number[0]);
     }
+    const text = (box() || document.body).innerText.match(/(\d[\d.,]*\s*[KMB]?)\s*(?:views|plays|likes)\b/i);
+    return text ? RankFlow.parseCount(text[1]) : 0;
+  }
 
-    btn = document.createElement("button");
-    btn.className = "rf-ig-save";
-    btn.dataset.url = url;
+  async function currentClip(url) {
+    // First what is on the screen: it may be another video when the answer is here
+    const video = RankFlow.mainVideo();
+    const shown = {
+      author: shownAuthor(),
+      viewCount: readLikes(),
+      picture: RankFlow.captureFrame(video) || video?.getAttribute("poster"),
+    };
+    const post = await readPost(url);
+    const author = post.author || shown.author;
+    return {
+      title: post.caption ? [post.caption.slice(0, 150), author].filter(Boolean).join(" · ") : author && `Post by ${author}`,
+      viewCount: shown.viewCount,
+      thumbnailUrl: post.picture || shown.picture,
+    };
+  }
 
-    RankFlow.setButtonLabel(btn, "Instagram", savedUrls.has(url));
-
-    btn.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      
-      if (savedUrls.has(url)) {
-        // DELETE CLIP
-        btn.textContent = "⏳ Removing...";
-        btn.disabled = true;
-        
-        chrome.runtime.sendMessage(
-          { type: "DELETE_CLIP", clipId: savedUrls.get(url) },
-          (response) => {
-            btn.disabled = false;
-            if (response?.error) {
-              btn.textContent = "❌ Error";
-              setTimeout(() => {
-                RankFlow.setButtonLabel(btn, "Instagram", true);
-              }, 2000);
-            } else {
-              savedUrls.delete(url);
-              RankFlow.setButtonLabel(btn, "Instagram", false);
-              decrementClipCount();
-            }
-          }
-        );
-        return;
-      }
-
-      // Extract title/author
-      const dialog = document.querySelector('[role="dialog"]');
-      const container = dialog || document;
-      
-      let author = "Instagram Video";
-      const authorSelectors = [
-        'header a[href*="/"] span',
-        'header a',
-        'article header a',
-        '[role="dialog"] header a',
-        'h2 a',
-        '[data-testid="post-comment-root"] a'
-      ];
-      
-      for (const sel of authorSelectors) {
-        const el = container.querySelector(sel);
-        if (el && el.textContent.trim() && el.textContent.trim().length > 1) {
-          author = el.textContent.trim();
-          break;
-        }
-      }
-      
-      if (author === "Instagram Video") {
-        const metaTitle = document.querySelector('meta[property="og:title"]')?.content;
-        if (metaTitle && metaTitle.includes("on Instagram")) {
-          author = metaTitle.split(" on Instagram")[0].replace("•", "").trim();
-        }
-      }
-      
-      let title = `Post by ${author}`;
-      
-      // Extract Views/Likes (Instagram often shows likes instead of views for reels)
-      let viewCount = 0;
-      const bodyText = document.body.innerText;
-      
-      // 1. Try to find likes in the DOM (based on user snippet)
-      const allButtons = Array.from(document.querySelectorAll('[role="button"], span, div'));
-      const metricsBtn = allButtons.find(b => {
-        const txt = b.innerText.toLowerCase();
-        return (txt.includes("likes") || txt.includes("views")) && /[\d.,KMB]+/.test(txt);
+  RankFlow.start((sessionActive) => {
+    if (sessionActive && document.querySelector("video")) {
+      RankFlow.showFloatingButton({
+        platform: "Instagram",
+        className: "rf-float-save rf-right", // the left side has Instagram's own menu
+        getUrl: currentUrl,
+        getClip: currentClip,
       });
-      
-      if (metricsBtn) {
-        const match = metricsBtn.innerText.match(/([\d.,KMB]+)\s*(likes|views)/i);
-        if (match && match[1]) {
-          viewCount = parseCount(match[1]);
-        }
-      }
-      
-      // 2. Fallback to general text search if button not found or failed
-      if (!viewCount) {
-        // Handle non-breaking spaces (\u00A0) and regular spaces
-        const viewMatch = bodyText.match(/([\d.,KMB]+)[\s\u00A0]*(views|likes)/i);
-        if (viewMatch) viewCount = parseCount(viewMatch[1]);
-      }
-
-      console.log(`RankFlow: Extracted Stats - Author: ${author}, Engagement: ${viewCount}`);
-
-      // Extract thumbnail (Instagram is tricky)
-      let thumbnailUrl = "";
-      
-      let videoEl = null;
-      const videos = Array.from(document.querySelectorAll("video"));
-      if (videos.length === 1) {
-        videoEl = videos[0];
-      } else if (videos.length > 1) {
-        let maxArea = 0;
-        const vh = window.innerHeight || document.documentElement.clientHeight;
-        const vw = window.innerWidth || document.documentElement.clientWidth;
-        
-        for (const v of videos) {
-          const rect = v.getBoundingClientRect();
-          const visW = Math.max(0, Math.min(rect.right, vw) - Math.max(rect.left, 0));
-          const visH = Math.max(0, Math.min(rect.bottom, vh) - Math.max(rect.top, 0));
-          const area = visW * visH;
-          if (area > maxArea) { maxArea = area; videoEl = v; }
-        }
-        if (!videoEl) videoEl = videos[0];
-      }
-      
-      if (videoEl) {
-        // 1. Direct poster attribute
-        thumbnailUrl = videoEl.getAttribute("poster") || "";
-        
-        // 2. Search for the poster image in the most likely containers
-        if (!thumbnailUrl) {
-          const container = videoEl.closest('article, [role="dialog"], [class*="Carousel"], [class*="MediaContainer"]') || videoEl.parentElement?.parentElement?.parentElement || document.body;
-          
-          // Find all images in this container
-          const imgs = Array.from(container.querySelectorAll("img")).filter(img => {
-             if (!img.src || img.src.includes("data:image") || img.src.includes("logo")) return false;
-             const src = img.src.toLowerCase();
-             if (src.includes(".gif") || src.includes("giphy") || src.includes("external")) return false;
-             // Ignore small avatars but be more permissive if nothing else exists
-             if (src.includes("150x150") || src.includes("s32x32") || src.includes("invites")) return false;
-             if (img.closest('ul') || img.closest('form')) return false;
-             return true;
-          });
-
-          const sortedImgs = imgs.map(img => {
-             const rect = img.getBoundingClientRect();
-             const area = (img.naturalWidth || rect.width || 1) * (img.naturalHeight || rect.height || 1);
-             let distance = 0;
-             let parent = img.parentElement;
-             while (parent && !parent.contains(videoEl)) { distance++; parent = parent.parentElement; }
-             return { img, area, distance };
-          }).sort((a, b) => (Math.abs(a.area - b.area) > 10000) ? (b.area - a.area) : (a.distance - b.distance));
-
-          if (sortedImgs.length > 0) thumbnailUrl = sortedImgs[0].img.src;
-        }
-        
-        // 3. Deep Style Search (background-images)
-        if (!thumbnailUrl) {
-           let searchEl = videoEl;
-           for (let i = 0; i < 4; i++) {
-              if (!searchEl) break;
-              const sibs = Array.from(searchEl.parentElement?.children || []);
-              for (const sib of sibs) {
-                 const bg = window.getComputedStyle(sib).backgroundImage;
-                 if (bg && bg.includes("url(") && bg.includes("cdninstagram.com")) {
-                    const match = bg.match(/url\(["']?(.+?)["']?\)/);
-                    if (match && match[1]) { thumbnailUrl = match[1]; break; }
-                 }
-              }
-              if (thumbnailUrl) break;
-              searchEl = searchEl.parentElement;
-           }
-        }
-
-        // 4. ULTIMATE FALLBACK: Canvas Frame Capture (as requested by user)
-        if (!thumbnailUrl) {
-           try {
-              const canvas = document.createElement("canvas");
-              canvas.width = videoEl.videoWidth || videoEl.clientWidth || 300;
-              canvas.height = videoEl.videoHeight || videoEl.clientHeight || 500;
-              const ctx = canvas.getContext("2d");
-              ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
-              const dataUrl = canvas.toDataURL("image/jpeg", 0.7);
-              if (dataUrl && dataUrl.length > 1000) {
-                 thumbnailUrl = dataUrl;
-              }
-           } catch (e) {
-              console.log("RankFlow: Video capture blocked by security (CORS), trying meta tags.");
-           }
-        }
-      }
-      
-      // 5. Global Fallback: Page meta tags
-      if (!thumbnailUrl) {
-        thumbnailUrl = document.querySelector('meta[property="og:image"]')?.content || "";
-        if (thumbnailUrl.includes("logo")) thumbnailUrl = "";
-      }
-
-      console.log("RankFlow: Extracted Thumbnail URL:", thumbnailUrl ? (thumbnailUrl.startsWith("data") ? "Base64 Image" : thumbnailUrl) : "NONE");
-
-      btn.textContent = "⏳ Saving...";
-      btn.disabled = true;
-
-      chrome.runtime.sendMessage(
-        {
-          type: "SAVE_CLIP",
-          clip: {
-            url: url,
-            title: title.substring(0, 200),
-            platform: "Instagram",
-            viewCount: viewCount,
-            thumbnailUrl,
-          },
-        },
-        (response) => {
-          if (response?.error) {
-            btn.textContent = "❌ Error";
-            setTimeout(() => {
-              RankFlow.setButtonLabel(btn, "Instagram", false);
-              btn.disabled = false;
-            }, 2000);
-          } else {
-            savedUrls.set(url, response.id);
-            RankFlow.setButtonLabel(btn, "Instagram", true);
-            btn.disabled = false; // click again to remove
-            incrementClipCount();
-          }
-        }
-      );
-    });
-
-    document.body.appendChild(btn);
-  }
-
-  function removeFloatingButton() {
-    document.querySelectorAll(".rf-ig-save").forEach((b) => b.remove());
-  }
-
-  function incrementClipCount() {
-    chrome.storage.local.get("clipCount", (data) => {
-      chrome.storage.local.set({ clipCount: (data.clipCount || 0) + 1 });
-    });
-  }
-
-  function decrementClipCount() {
-    chrome.storage.local.get("clipCount", (data) => {
-      const current = data.clipCount || 0;
-      chrome.storage.local.set({ clipCount: Math.max(0, current - 1) });
-    });
-  }
+    } else {
+      RankFlow.hideFloatingButton();
+    }
+  }, { refreshMs: 1000 }); // the feed moves on without changing the page
 })();
