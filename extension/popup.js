@@ -52,12 +52,13 @@ async function loadRecent() {
   }
 }
 
+let topics = [];
+
 async function showChoose() {
   show("choose");
   $("new-topic").focus();
   try {
-    const topics = await ask("GET_TOPICS");
-    $("topics-title").hidden = !topics.length;
+    topics = await ask("GET_TOPICS");
     $("topics").replaceChildren(...topics.map((topic) => {
       const row = make("li", ""), button = make("button", "");
       button.append(make("span", topic.topic_name), make("span", topic.by_name ? `${topic.by_name}, ${clips(topic.clips)}` : clips(topic.clips), "quiet"));
@@ -65,9 +66,18 @@ async function showChoose() {
       row.append(button);
       return row;
     }));
+    findTopics();
   } catch (err) {
     showError(err);
   }
+}
+
+/** While a name is typed, only the topics with these words stay in the list. */
+function findTopics() {
+  const words = $("new-topic").value.toLowerCase().split(/\s+/);
+  const rows = [...$("topics").children];
+  rows.forEach((row, i) => { row.hidden = !words.every((word) => `${topics[i].topic_name} ${topics[i].by_name || ""}`.toLowerCase().includes(word)); });
+  $("topics-title").hidden = rows.every((row) => row.hidden);
 }
 
 /** After an update the files in the folder are newer than what Chrome has running. */
@@ -100,8 +110,10 @@ $("key-form").addEventListener("submit", (e) => {
 $("new-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const topicName = $("new-topic").value.trim();
-  if (topicName) busy(e.submitter, async () => { showTopic(await ask("CREATE_SESSION", { topicName })); $("new-topic").value = ""; });
+  const topic = topics.find((t) => t.topic_name.toLowerCase() === topicName.toLowerCase()); // it is there already
+  if (topicName) busy(e.submitter, async () => { showTopic(await (topic ? ask("OPEN_TOPIC", { topic }) : ask("CREATE_SESSION", { topicName }))); $("new-topic").value = ""; });
 });
+$("new-topic").addEventListener("input", findTopics);
 $("done").addEventListener("click", () => busy($("done"), async () => { await ask("END_SESSION"); showChoose(); }));
 
 start().catch(showError);
