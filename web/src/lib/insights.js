@@ -35,7 +35,7 @@ function luck(a, b) {
 // ── Series: "Part 2", "P3" ──
 const partOf = (title) => Number(title.match(/\b(?:part|pt|p)[\s.-]*(\d{1,2})\b/i)?.[1]) || 1;
 const seriesName = (title) => {
-  const name = topicName(title.replace(/\b(?:part|pt|p)[\s.-]*\d{1,2}\b/gi, " ")) || "Video"; // some are only called "Part 2"
+  const name = topicName(title.replace(/\b(?:part|pt|p)[\s.-]*\d{1,2}\b/gi, " "));
   const short = name.replace(/^(best|funniest|funny|most|craziest|cutest)( of)? (?=\S+ \S)/i, "");
   return short[0].toUpperCase() + short.slice(1);
 };
@@ -183,6 +183,7 @@ export function pickMorning({ channels, uploads, search }) {
     let n = 0;
     for (const v of list) {
       if (n >= most) break;
+      if (!seriesWords(v.title).length) continue; // "Part 2" does not say what it is about
       const topic = seriesName(v.title);
       // One line for each topic, and not three times the same channel
       if (items.some((i) => sameTopic(i.topic, topic)) || items.filter((i) => i.channelId === v.channelId).length >= 2) continue;

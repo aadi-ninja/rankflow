@@ -13,6 +13,15 @@ test("the last change wins, and no half files stay", async () => {
   assert.deepEqual(readdirSync(process.env.RANKFLOW_DATA).filter((f) => f.startsWith("plan")), ["plan.json"]);
 });
 
+test("reading all the time does not stop the saving", async () => {
+  const list = { text: "x".repeat(900000) };
+  const until = Date.now() + 1500;
+  const work = async (what) => { let n = 0; while (Date.now() < until) { await what(); n++; } return n; };
+  await writeStore("searches", list);
+  const [saved] = await Promise.all([work(() => writeStore("searches", list)), work(() => readStore("searches")), work(() => readStore("searches"))]);
+  assert.ok(saved > 5, `saved ${saved} times`);
+});
+
 test("a list that is not there yet", async () => {
   assert.equal(await readStore("uploads"), null);
   assert.deepEqual(await readStore("uploads", {}), {});

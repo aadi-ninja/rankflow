@@ -19,7 +19,17 @@ export async function patiently(work) {
   }
 }
 
-export async function readStore(name, fallback = null) {
+const turns = (globalThis.rankflowTurns ??= new Map());
+
+/** Work on the same thing is done one after the other. */
+export function inTurn(name, work) {
+  const next = (turns.get(name) || Promise.resolve()).catch(() => {}).then(work);
+  turns.set(name, next);
+  return next;
+}
+
+/** A list is never read while it is being saved. */
+export const readStore = (name, fallback = null) => inTurn(name, async () => {
   const text = await patiently(() => readFile(fileOf(name), "utf8")).catch((err) => { if (err.code === "ENOENT") return "null"; throw err; });
   try {
     return JSON.parse(text) ?? fallback;
@@ -28,22 +38,13 @@ export async function readStore(name, fallback = null) {
     await patiently(() => rename(fileOf(name), fileOf(`${name}.broken`)));
     return fallback;
   }
-}
+});
 
 /** Written to a second file first, so a crash or a power cut cannot leave half a file behind. */
 export async function writeSafely(file, text) {
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(`${file}.new`, text, { flush: true });
   await patiently(() => rename(`${file}.new`, file));
-}
-
-const turns = (globalThis.rankflowTurns ??= new Map());
-
-/** Work on the same thing is done one after the other. */
-export function inTurn(name, work) {
-  const next = (turns.get(name) || Promise.resolve()).catch(() => {}).then(work);
-  turns.set(name, next);
-  return next;
 }
 
 export const writeStore = (name, value) => inTurn(name, () => writeSafely(fileOf(name), JSON.stringify(value)));
