@@ -10,8 +10,8 @@ New here? Read [README_FIRST.txt](README_FIRST.txt).
 |---|---|
 | **Today** | Five topics to make today, and which watched channels have a hit |
 | **Discover** | New channels with big views, the fastest videos, hot topics, top channels |
-| **Clip Finder** | Paste ranking videos. It cuts them into clips, joins the ones that repeat, and opens each in Google Lens |
-| **Library** | Clips saved with the extension, one by one or all of a topic in order |
+| **Clip Finder** | Paste ranking videos. It cuts them into clips, joins the ones that repeat, and opens each in Google Lens. Click a video to watch it with every cut marked |
+| **Library** | Clips saved with the extension, one by one or all of a topic in order. Delete clips and topics you don't need |
 | **Channels** | Your channels and your rivals, what works and the biggest hits |
 | **Plan** | Which topic goes on which channel and when, with a warning for repeats |
 

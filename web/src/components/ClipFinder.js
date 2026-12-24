@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Empty, Icon, PageHead, Glow, Picture, Spinner, timeAgo, useToast } from "@/components/ui";
+import { Empty, Icon, PageHead, Glow, Picture, Spinner, plural, timeAgo, useToast } from "@/components/ui";
+import VideoCheck, { cutList } from "@/components/VideoCheck";
 import { useApp } from "@/lib/app";
-import { askFinder, loadEarly } from "@/lib/finder";
+import { askFinder, clock, loadEarly, pictureUrl } from "@/lib/finder";
 import { detectPlatform } from "@/lib/platforms";
 import { topicName } from "@/lib/topics";
 import { getStore, useStore } from "@/lib/useStore";
@@ -13,8 +14,6 @@ const LENS_AT_ONCE = 5; // many searches in one moment make Google ask if you ar
 const LENS_GAP_MS = 900;
 
 const findLinks = (text) => [...new Set((text.match(/https?:\/\/[^\s,<>"']+/g) || []).filter(detectPlatform))].slice(0, MAX_LINKS);
-const pictureUrl = (p, extra = "") => `/api/clip-finder/picture?key=${p.key}&at=${p.at}${extra}`;
-const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 export default function ClipFinder({ active }) {
   const { links } = useApp();
@@ -171,9 +170,11 @@ function buildClips(job, notes) {
 function Results({ job, notes, change, active, onRetry, onBack }) {
   const toast = useToast();
   const [chosen, setChosen] = useState({}); // clip id -> { picture, noList }
+  const [watched, setWatched] = useState(null); // key of the video that is open
   const clips = useMemo(() => buildClips(job, notes), [job, notes]);
   const working = job.videos.filter((v) => !["ready", "failed"].includes(v.state));
   const failed = job.videos.filter((v) => v.state === "failed");
+  const loaded = job.videos.filter((v) => v.info);
   const credits = [...new Set(job.videos.flatMap((v) => v.info?.credits || []))];
   const open = clips.filter((c) => !notes.done.includes(c.id));
   const fresh = open.filter((c) => !notes.opened.includes(c.id));
@@ -218,6 +219,29 @@ function Results({ job, notes, change, active, onRetry, onBack }) {
           ))}
         </ul>
       )}
+
+      {loaded.length > 0 && (
+        <section className="mb-9">
+          <h2 className="heading mb-3">Your videos</h2>
+          <ul className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(260px,1fr))]">
+            {loaded.map((v) => (
+              <li key={v.key}>
+                <button className="panel panel-link w-full h-full text-left flex items-center gap-4 p-3" onClick={() => setWatched(v.key)}>
+                  <span className="shot !w-16 !rounded-xl flex-none">
+                    <Picture src={youtubePicture(v.url) || pictureUrl({ key: v.key, at: v.info.clips[0].pictures[0] }, "&small=1")} />
+                    <span className="absolute inset-0 z-[1] grid place-items-center bg-black/25"><Icon name="play" size={22} /></span>
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block font-semibold leading-snug line-clamp-2">{v.info.title || v.url}</span>
+                    <span className="small text-muted num block mt-1">{plural(cutList(v, clips).filter((r) => r.clip).length, "clip")}, {clock(v.info.duration)}</span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <VideoCheck video={loaded.find((v) => v.key === watched)} clips={clips} total={job.videos.length} onClose={() => setWatched(null)} />
 
       {credits.length > 0 && (
         <p className="note mb-6"><span className="font-semibold">Named in the descriptions: </span>

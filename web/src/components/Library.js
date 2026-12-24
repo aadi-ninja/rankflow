@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Empty, Icon, LoadingShots, PageHead, Glow, Picture, Spinner, formatNumber, plural, timeAgo, useToast } from "@/components/ui";
+import { Confirm, Empty, Icon, LoadingShots, PageHead, Glow, Picture, Spinner, formatNumber, plural, timeAgo, useToast } from "@/components/ui";
 import { useApp } from "@/lib/app";
 import { prepareDownload, saveDownload } from "@/lib/downloads";
-import { loadClips, loadSessions, useLibrary } from "@/lib/library";
+import { deleteClips, deleteTopic, loadClips, loadSessions, useLibrary } from "@/lib/library";
 
 const SAVE_GAP_MS = 400; // pause between two files, so the browser does not block them
 const COUNTED = { Instagram: "likes", Reddit: "upvotes" };
@@ -32,12 +32,14 @@ export default function Library({ active }) {
   const [chosen, setChosen] = useState(null);
   const [status, setStatus] = useState({}); // clip id -> { state, percent, message }
   const [all, setAll] = useState(null); // { id, done, total } while a whole topic downloads
+  const [picking, setPicking] = useState(null); // { topic, ids } while clips are selected
+  const [ask, setAsk] = useState(null);
   const wasActive = useRef(true);
 
   const shown = (sessions || []).filter((s) => matches(s, query));
   const session = shown.find((s) => s.id === chosen) || shown[0] || null;
   const list = session ? clips[session.id] : null;
-
+  const picked = picking && picking.topic === session?.id ? picking.ids : null;
 
   // Clips saved with the extension show up when coming back to this page
   useEffect(() => {
@@ -94,6 +96,37 @@ export default function Library({ active }) {
     toast(failed ? `${saved} clips downloaded, ${failed} failed. The reason is under each one.` : `All ${saved} clips downloaded.`, failed > 0);
   }
 
+  const pick = (id) => setPicking({ topic: session.id, ids: picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id] });
+
+  const remove = (work, message) => async () => {
+    try {
+      await work();
+      setPicking(null);
+      toast(message);
+    } catch (err) {
+      toast(err.message, true);
+    }
+  };
+
+  function askClips(ids) {
+    const what = ids.length === 1 ? "this clip" : `these ${ids.length} clips`;
+    setAsk({
+      title: `Delete ${what}?`, action: "Delete",
+      text: `${ids.length === 1 ? `"${list.find((c) => c.id === ids[0])?.title || "Untitled"}" leaves` : "They leave"} your library for good. Files you already downloaded stay on your PC.`,
+      onYes: remove(() => deleteClips(session.id, ids), `${plural(ids.length, "clip")} deleted.`),
+    });
+  }
+
+  function askTopic(topic) {
+    const place = shown.indexOf(topic);
+    const next = shown[place + 1] || shown[place - 1];
+    setAsk({
+      title: `Delete "${topic.topic_name}"?`, action: "Delete topic",
+      text: `The topic and its ${plural(topic.clips?.[0]?.count ?? 0, "clip")} leave your library for good. Files you already downloaded stay on your PC.${topic.status === "active" ? " This topic is still open: if you are saving clips to it now, end it in the extension first." : ""}`,
+      onYes: remove(async () => { await deleteTopic(topic.id); setChosen(next?.id || null); }, "Topic deleted."),
+    });
+  }
+
   if (sessions?.length === 0) {
     return (
       <>
@@ -128,9 +161,21 @@ export default function Library({ active }) {
           <div className="min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
               <h2 className="heading !text-[23px]">{session.topic_name}</h2>
-              <button className="btn btn-main" disabled={!!all || !list?.length} onClick={() => downloadAll(session, list)}>
-                {all?.id === session.id ? <><Spinner />{all.done} of {all.total}</> : <><Icon name="down" />Download all{list?.length ? ` ${list.length}` : ""}</>}
-              </button>
+              {picked ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button className="btn btn-plain" onClick={() => setPicking(null)}>Cancel</button>
+                  <button className="btn" onClick={() => setPicking({ topic: session.id, ids: picked.length === list.length ? [] : list.map((c) => c.id) })}>{picked.length === list.length ? "Select none" : "Select all"}</button>
+                  <button className="btn btn-bad" disabled={!picked.length} onClick={() => askClips(picked)}><Icon name="trash" />Delete{picked.length ? ` ${picked.length}` : ""}</button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button className="btn" disabled={!!all} onClick={() => askTopic(session)}><Icon name="trash" />Delete topic</button>
+                  <button className="btn" disabled={!!all || !list?.length} onClick={() => setPicking({ topic: session.id, ids: [] })}><Icon name="check" />Select clips</button>
+                  <button className="btn btn-main" disabled={!!all || !list?.length} onClick={() => downloadAll(session, list)}>
+                    {all?.id === session.id ? <><Spinner />{all.done} of {all.total}</> : <><Icon name="down" />Download all{list?.length ? ` ${list.length}` : ""}</>}
+                  </button>
+                </div>
+              )}
             </div>
             {!list ? <LoadingShots count={6} /> : !list.length ? <Empty title="No clips in this topic" text="Save some with the extension while this topic is open." /> : (
               <ol className="grid-shots">
@@ -146,12 +191,21 @@ export default function Library({ active }) {
                         <span className="rank absolute right-3 bottom-3 text-[52px] text-white [text-shadow:0_2px_10px_rgb(0_0_0/0.7)]">{i + 1}</span>
                         <span className="on-shot left-2 bottom-2">{clip.platform}</span>
                       </a>
+                      {picked && (
+                        <button className="absolute inset-0 z-[2] rounded-[16px]" aria-pressed={picked.includes(clip.id)} aria-label={`Select ${clip.title || "clip"}`} onClick={() => pick(clip.id)}
+                          style={picked.includes(clip.id) ? { boxShadow: "0 0 0 3px var(--color-mark)" } : undefined}>
+                          <span className={`absolute right-2 top-2 grid place-items-center w-7 h-7 rounded-full ${picked.includes(clip.id) ? "bg-mark text-ink" : "bg-[rgb(18_18_20/0.74)]"}`}>{picked.includes(clip.id) && <Icon name="check" size={16} />}</span>
+                        </button>
+                      )}
                       </div>
                       <h3 className="mt-2.5 text-[14px] font-semibold leading-snug line-clamp-2" title={clip.title}>{clip.title || "Untitled"}</h3>
                       <p className="small text-muted num">{clip.view_count ? `${formatNumber(clip.view_count)} ${COUNTED[clip.platform] || "views"}` : clip.platform}</p>
-                      <button className="btn btn-small w-full mt-2" disabled={!!busy} onClick={() => download(session, clip, i)}>
+                      <div className="flex gap-1.5 mt-2">
+                      <button className="btn btn-small flex-1" disabled={!!busy} onClick={() => download(session, clip, i)}>
                         {busy ? <><Spinner />{busy(s)}</> : s?.state === "done" ? <><Icon name="check" size={16} />Downloaded</> : s?.state === "failed" ? "Try again" : <><Icon name="down" size={16} />Download</>}
                       </button>
+                      <button className="btn btn-small btn-icon" disabled={!!busy || !!all} aria-label="Delete this clip" title="Delete this clip" onClick={() => askClips([clip.id])}><Icon name="trash" size={16} /></button>
+                      </div>
                       {s?.state === "failed" && <p className="small text-bad mt-1.5">{s.message}</p>}
                     </li>
                   );
@@ -161,6 +215,7 @@ export default function Library({ active }) {
           </div>
         ) : sessions ? <Empty title="No topic with these words" text="Try fewer or different words." /> : <LoadingShots count={6} />}
       </div>
+      <Confirm ask={ask} onClose={() => setAsk(null)} />
     </>
   );
 }

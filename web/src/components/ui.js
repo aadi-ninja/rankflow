@@ -159,6 +159,36 @@ export function Sheet({ open, onClose, title, children, footer }) {
   );
 }
 
+/** Asks before something is deleted for good. "ask" is { title, text, action, onYes } or null. */
+export function Confirm({ ask, onClose }) {
+  const ref = useRef(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (ask && !ref.current.open) ref.current.showModal();
+    if (!ask && ref.current.open) ref.current.close();
+  }, [ask]);
+  async function yes() {
+    setBusy(true);
+    await ask.onYes();
+    setBusy(false);
+    onClose();
+  }
+  return (
+    <dialog ref={ref} className="ask float" aria-label={ask?.title} onClose={onClose} onClick={(e) => { if (e.target === ref.current) onClose(); }}>
+      {ask && (
+        <div className="p-6">
+          <h2 className="heading">{ask.title}</h2>
+          <p className="text-muted mt-2">{ask.text}</p>
+          <div className="flex justify-end gap-2 mt-6">
+            <button className="btn" onClick={onClose} disabled={busy}>Keep</button>
+            <button className="btn btn-bad" onClick={yes} disabled={busy}>{busy ? <Spinner /> : <Icon name="trash" />}{ask.action}</button>
+          </div>
+        </div>
+      )}
+    </dialog>
+  );
+}
+
 const ToastContext = createContext(() => {});
 export const useToast = () => useContext(ToastContext);
 

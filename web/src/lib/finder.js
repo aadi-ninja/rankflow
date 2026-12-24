@@ -6,5 +6,8 @@ export async function askFinder(path, body) {
   return answer;
 }
 
+export const pictureUrl = (p, extra = "") => `/api/clip-finder/picture?key=${p.key}&at=${p.at}${extra}`;
+export const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
 /** Starts loading videos before the button is pressed, so the clips are there sooner. */
 export const loadEarly = (urls) => { if (urls.length) askFinder("", { urls }).catch(() => {}); };

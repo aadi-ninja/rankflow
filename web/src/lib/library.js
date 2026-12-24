@@ -28,6 +28,30 @@ export function loadClips(sessionId, again = false) {
   return work;
 }
 
+const failed = "This could not be deleted. Check your internet connection and try again.";
+
+/** Deletes clips of one topic for good. */
+export async function deleteClips(sessionId, ids) {
+  const { data, error } = await supabase.from("clips").delete().eq("session_id", sessionId).in("id", ids).select("id");
+  if (error || !data.length) throw new Error(failed);
+  const gone = new Set(data.map((c) => c.id));
+  const left = (state.clips[sessionId] || []).filter((c) => !gone.has(c.id));
+  set({
+    clips: { ...state.clips, [sessionId]: left },
+    sessions: state.sessions.map((s) => (s.id === sessionId ? { ...s, clips: [{ count: left.length }] } : s)),
+  });
+  return gone.size;
+}
+
+/** Deletes a topic for good. The database deletes its clips with it. */
+export async function deleteTopic(id) {
+  const { data, error } = await supabase.from("sessions").delete().eq("id", id).eq("user_id", state.userId).select("id");
+  if (error || !data.length) throw new Error(failed);
+  const clips = { ...state.clips };
+  delete clips[id];
+  set({ clips, sessions: state.sessions.filter((s) => s.id !== id) });
+}
+
 export function useLibrary(user) {
   const now = useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l); }, () => state, () => nothing);
   useEffect(() => {
