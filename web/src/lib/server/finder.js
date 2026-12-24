@@ -255,19 +255,3 @@ export async function picture(key, second, { small = false, withoutList = false 
   await making.get(file);
   return readFile(file);
 }
-
-/** Loads another video and tells how well it fits a clip. */
-export async function check(key, clipIndex, url) {
-  const clip = videos.get(key)?.info?.clips[clipIndex];
-  if (!clip) throw new Error("This clip is not open any more.");
-  const other = openVideo(url);
-  await videos.get(other).done;
-  const found = videos.get(other);
-  if (found.state !== "ready") throw new Error(found.error);
-  const [a, b] = await Promise.all([framesOf(key), framesOf(other)]);
-  // Compared with the whole other video, because it may have been cut differently
-  const whole = { start: 0, end: b.frames.length / b.frameSize / 10 };
-  const result = await inBackground("match", { a: { ...a, clips: [clip] }, b: { ...b, clips: [whole] } });
-  const { title, by, views, width, height } = found.info;
-  return { same: result.length > 0, score: result[0]?.score ?? 0, key: other, picture: found.info.clips[0]?.pictures[0] ?? 0, title, by, views, width, height };
-}

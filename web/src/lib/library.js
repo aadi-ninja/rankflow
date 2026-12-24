@@ -37,20 +37,3 @@ export function useLibrary(user) {
   }, [user]);
   return now;
 }
-
-/** Saves a clip under a topic and makes the topic if there is none with this name. */
-export async function saveClip(topicName, clip) {
-  const name = topicName.trim();
-  let session = state.sessions?.find((s) => s.topic_name.trim().toLowerCase() === name.toLowerCase());
-  if (!session) {
-    const { data, error } = await supabase.from("sessions").insert({ topic_name: name, user_id: state.userId, status: "ended" }).select().single();
-    if (error) throw new Error("The topic could not be made. Try again.");
-    session = data;
-  }
-  const { error } = await supabase.from("clips").insert({
-    session_id: session.id, video_url: clip.url, title: clip.title || "Clip", platform: clip.platform,
-    thumbnail_url: clip.thumbnail || null, view_count: Math.min(clip.views || 0, 2147483647),
-  });
-  if (error) throw new Error("The clip could not be saved. Try again.");
-  await Promise.all([loadSessions(), loadClips(session.id, true)]);
-}

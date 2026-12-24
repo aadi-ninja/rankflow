@@ -1,13 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Empty, Icon, PageHead, Glow, Picture, Spinner, formatNumber, plural, timeAgo, useToast } from "@/components/ui";
+import { Empty, Icon, PageHead, Glow, Picture, Spinner, timeAgo, useToast } from "@/components/ui";
 import { useApp } from "@/lib/app";
 import { askFinder, loadEarly } from "@/lib/finder";
-import { saveClip, useLibrary } from "@/lib/library";
 import { detectPlatform } from "@/lib/platforms";
 import { topicName } from "@/lib/topics";
-import { getStore, setVisionUsed, useStore, useVision } from "@/lib/useStore";
+import { getStore, useStore } from "@/lib/useStore";
 
 const MAX_LINKS = 8;
 const LENS_AT_ONCE = 5; // many searches in one moment make Google ask if you are a robot
@@ -171,7 +170,6 @@ function buildClips(job, notes) {
 
 function Results({ job, notes, change, active, onRetry, onBack }) {
   const toast = useToast();
-  const [vision] = useVision();
   const [chosen, setChosen] = useState({}); // clip id -> { picture, noList }
   const clips = useMemo(() => buildClips(job, notes), [job, notes]);
   const working = job.videos.filter((v) => !["ready", "failed"].includes(v.state));
@@ -227,10 +225,6 @@ function Results({ job, notes, change, active, onRetry, onBack }) {
         </p>
       )}
 
-      {vision.hasKey && clips.length > 0 && (
-        <p className="small text-muted num mb-5">{vision.used == null ? "The free Google searches could not be counted, so they are off." : `${Math.max(0, vision.limit - vision.used)} free Google searches left this month. Each clip you look up uses one.`}</p>
-      )}
-
       {clips.length ? (
         <div className="grid gap-x-4 gap-y-8 grid-cols-[repeat(auto-fill,minmax(212px,1fr))]">
           {clips.map((clip) => (
@@ -239,11 +233,9 @@ function Results({ job, notes, change, active, onRetry, onBack }) {
               clip={clip}
               total={job.videos.length}
               active={active}
-              hasKey={vision.hasKey}
               lens={lensUrl(clip)}
               opened={notes.opened.includes(clip.id)}
               onLens={() => markOpened([clip.id])}
-              topic={first ? topicName(first) : ""}
               choice={chosen[clip.id] || { picture: 0, noList: false }}
               onChoose={(next) => setChosen((all) => ({ ...all, [clip.id]: { picture: 0, noList: false, ...all[clip.id], ...next } }))}
               done={notes.done.includes(clip.id)}
@@ -263,27 +255,10 @@ function Results({ job, notes, change, active, onRetry, onBack }) {
   );
 }
 
-function ClipCard({ clip, total, active, hasKey, lens, opened, onLens, topic, choice, onChoose, done, onDone, onJoin, onApart }) {
+function ClipCard({ clip, total, active, lens, opened, onLens, choice, onChoose, done, onDone, onJoin, onApart }) {
   const [playing, setPlaying] = useState(false);
-  const [found, setFound] = useState(null); // { busy } or { videos, pages, about } or { error }
   const picture = clip.pictures[choice.picture] || clip.pictures[0];
   const video = useRef(null);
-
-  async function search() {
-    setFound({ busy: true });
-    try {
-      const result = await askFinder("/search", { ...picture, nolist: choice.noList });
-      setVisionUsed(result.used);
-      setFound(result);
-      // Look at each video to see if it really is this clip
-      for (const candidate of result.videos.slice(0, 4)) {
-        const checked = await askFinder("/check", { key: clip.key, clip: clip.index, url: candidate.url }).catch((err) => ({ error: err.message }));
-        setFound((f) => ({ ...f, videos: f.videos.map((v) => (v.url === candidate.url ? { ...v, checked } : v)) }));
-      }
-    } catch (err) {
-      setFound({ error: err.message });
-    }
-  }
 
   return (
     <article className={done ? "opacity-45 hover:opacity-100 focus-within:opacity-100 transition-opacity" : ""}>
@@ -323,62 +298,6 @@ function ClipCard({ clip, total, active, hasKey, lens, opened, onLens, topic, ch
           ? <button className="btn btn-small btn-icon" aria-label="Take apart again" title="Not the same clip: take apart again" onClick={onApart}><Icon name="close" size={16} /></button>
           : onJoin && <button className="btn btn-small btn-icon" aria-label="Join with the clip before" title="Join with the clip before" onClick={onJoin}><Icon name="join" size={16} /></button>}
       </div>
-      {hasKey && <button className="btn btn-small w-full mt-1.5" disabled={found?.busy} onClick={search}>{found?.busy && <Spinner />}{found && !found.busy ? "Search again" : "Find the source"}</button>}
-      {found?.error && <p className="note note-bad small mt-2">{found.error}</p>}
-      {found?.videos && <Sources found={found} topic={topic} onSaved={() => onDone(true)} />}
     </article>
-  );
-}
-
-function Sources({ found, topic, onSaved }) {
-  const { user } = useApp();
-  const { sessions } = useLibrary(user);
-  const toast = useToast();
-  const [saving, setSaving] = useState(null); // the video that is about to be saved
-  const [name, setName] = useState(topic);
-  const order = (v) => (v.checked?.same ? 0 : v.checked ? 2 : 1);
-
-  async function save(e) {
-    e.preventDefault();
-    try {
-      await saveClip(name, { url: saving.url, platform: saving.platform, title: saving.checked?.title || saving.title, views: saving.checked?.views });
-      toast(`Saved under ${name.trim()}.`);
-      setSaving(null);
-      onSaved();
-    } catch (err) {
-      toast(err.message, true);
-    }
-  }
-
-  if (!found.videos.length && !found.pages.length) return <p className="small text-muted mt-2">Nothing found. Try another picture, or Google Lens.</p>;
-  return (
-    <div className="mt-2 small">
-      <ul className="grid gap-2">
-        {[...found.videos].sort((a, b) => order(a) - order(b)).map((v) => (
-          <li key={v.url} className="note !p-2.5">
-            <a className="font-semibold line-clamp-2 hover:text-mark" href={v.url} target="_blank" rel="noopener noreferrer">{v.checked?.title || v.title || v.url}</a>
-            <span className="flex items-center justify-between gap-2 mt-1.5">
-              <span className={v.checked?.same ? "text-good" : "text-muted"}>
-                {v.platform}{v.checked ? (v.checked.same ? ", same clip" : v.checked.error ? ", not checked" : ", looks different") : ", checking"}
-                {v.checked?.views ? `, ${formatNumber(v.checked.views)} views` : ""}
-              </span>
-              <button className="btn btn-small !min-h-7 !px-2.5" onClick={() => { setSaving(v); setName((n) => n || topic); }}>Save</button>
-            </span>
-            {saving?.url === v.url && (
-              <form className="mt-2 flex gap-1.5" onSubmit={save}>
-                <input className="field !min-h-9 !py-1 !px-2.5 small" list="rf-topics" aria-label="Topic" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
-                <button className="btn btn-main btn-small" disabled={!name.trim()}>Save</button>
-              </form>
-            )}
-          </li>
-        ))}
-      </ul>
-      {found.pages.length > 0 && (
-        <details className="mt-2 text-muted"><summary>{plural(found.pages.length, "other page")}</summary>
-          <ul className="mt-1.5 grid gap-1">{found.pages.map((p) => <li key={p.url}><a className="underline underline-offset-4 line-clamp-1" href={p.url} target="_blank" rel="noopener noreferrer">{p.title || p.url}</a></li>)}</ul>
-        </details>
-      )}
-      <datalist id="rf-topics">{(sessions || []).slice(0, 40).map((s) => <option key={s.id} value={s.topic_name} />)}</datalist>
-    </div>
   );
 }

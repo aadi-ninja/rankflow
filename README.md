@@ -20,7 +20,7 @@ Click any topic to see who made it, whether you made it before, and to copy a ti
 ## Costs
 
 - **YouTube key** (needed for Today, Discover and Channels): free, 10,000 points a day. A new list for Today costs about 800 points. Results are saved, so opening a page again costs nothing.
-- **Google Vision key** (optional, for finding sources by itself): Google gives 1,000 searches a month for free. RankFlow stops at 900 a month, so it never costs money.
+- **Google Lens** (for finding where a clip came from): free, no key needed.
 
 ## Where things are kept
 

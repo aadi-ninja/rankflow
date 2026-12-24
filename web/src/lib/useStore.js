@@ -7,8 +7,6 @@ import { useSyncExternalStore } from "react";
 export const EMPTY = { channels: [], uploads: {}, searches: {}, today: null, plan: [], finder: [] };
 
 let values = null;
-const NO_VISION = { hasKey: false, used: 0, limit: 0 };
-let vision = NO_VISION;
 let loading = null;
 const listeners = new Set();
 const timers = {};
@@ -18,7 +16,6 @@ function load() {
   loading ??= fetch(`/api/store?names=${Object.keys(EMPTY).join(",")}`)
     .then((r) => (r.ok ? r.json() : Promise.reject(new Error("The saved lists could not be read."))))
     .then((found) => {
-      vision = found.vision;
       values = Object.fromEntries(Object.entries(EMPTY).map(([name, empty]) => [name, found[name] ?? empty]));
       tell();
     })
@@ -59,24 +56,4 @@ if (typeof window !== "undefined") {
 export function useStore(name) {
   const value = useSyncExternalStore(subscribe, () => getStore(name), () => null);
   return [value, (change) => setStore(name, change)];
-}
-
-/** How many Google Vision searches are used this month, after each search. */
-export function setVisionUsed(used) {
-  if (used == null || used === vision.used) return;
-  vision = { ...vision, used };
-  tell();
-}
-
-/** [{ hasKey, used, limit }, saveKey] */
-export function useVision() {
-  const now = useSyncExternalStore(subscribe, () => vision, () => NO_VISION);
-  return [now, async (value) => {
-    const res = await fetch("/api/store", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "visionKey", value }) });
-    const answer = await res.json().catch(() => null);
-    if (!res.ok) throw new Error(answer?.error || "The key could not be saved.");
-    vision = { ...vision, hasKey: !!value.trim() };
-    tell();
-    return answer?.problem; // saved, but Google is not ready for it yet
-  }];
 }
