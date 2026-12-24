@@ -10,6 +10,8 @@ BEGIN
     EXECUTE format('DROP POLICY %I ON public.%I', rule.policyname, rule.tablename);
   END LOOP;
 END $$;
+ALTER TABLE sessions DROP CONSTRAINT IF EXISTS sessions_limits;
+ALTER TABLE clips DROP CONSTRAINT IF EXISTS clips_limits;
 GRANT ALL ON sessions, clips, settings TO anon, authenticated;
 CREATE POLICY "Users manage own sessions" ON sessions FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "Users manage own clips" ON clips FOR ALL USING (true) WITH CHECK (true);

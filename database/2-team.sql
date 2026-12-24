@@ -10,6 +10,8 @@ ALTER TABLE clips ADD COLUMN IF NOT EXISTS user_id UUID;
 ALTER TABLE settings ADD COLUMN IF NOT EXISTS extension_key UUID NOT NULL DEFAULT gen_random_uuid();
 CREATE UNIQUE INDEX IF NOT EXISTS idx_settings_extension_key ON settings(extension_key);
 CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id, created_at DESC);
+-- For counting clips without reading them, because some hold a whole picture
+CREATE INDEX IF NOT EXISTS idx_clips_topic ON clips(session_id, created_at, user_id);
 
 -- ── Teams ──
 -- Nobody reads or writes these two tables directly, only the functions below do.
@@ -45,6 +47,12 @@ $$;
 CREATE OR REPLACE FUNCTION rankflow_private.may_delete(a UUID, b UUID) RETURNS BOOLEAN
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
   SELECT a = b OR EXISTS (SELECT 1 FROM public.teams t JOIN public.team_members m ON m.team_id = t.id WHERE t.owner_id = a AND m.user_id = b)
+$$;
+
+/* Only links to videos of the sites RankFlow knows */
+CREATE OR REPLACE FUNCTION rankflow_private.is_clip_link(link TEXT) RETURNS BOOLEAN
+LANGUAGE sql IMMUTABLE SET search_path = '' AS $$
+  SELECT coalesce(length(link) <= 2000 AND link ~* '^https?://([a-z0-9-]+\.)*(tiktok\.com|youtube\.com|youtu\.be|instagram\.com|reddit\.com|redd\.it|facebook\.com|fb\.watch)/', false)
 $$;
 
 CREATE OR REPLACE FUNCTION rankflow_private.me() RETURNS UUID
@@ -137,8 +145,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
   WITH people AS (
     SELECT rankflow_private.me() AS id UNION
     SELECT y.user_id FROM public.team_members x JOIN public.team_members y USING (team_id) WHERE x.user_id = rankflow_private.me()
-  ), topics AS (SELECT s.id FROM public.sessions s WHERE s.user_id IN (SELECT id FROM people))
-  SELECT concat_ws('/', (SELECT count(*) FROM people), (SELECT count(*) FROM topics), count(c.id), max(c.created_at)) FROM topics t LEFT JOIN public.clips c ON c.session_id = t.id
+  ), topics AS (SELECT s.id, s.created_at FROM public.sessions s WHERE s.user_id IN (SELECT id FROM people))
+  SELECT concat_ws('/', (SELECT count(*) FROM people), (SELECT count(*) FROM topics), (SELECT max(created_at) FROM topics), count(c.session_id), max(c.created_at)) FROM topics t LEFT JOIN public.clips c ON c.session_id = t.id
 $$;
 
 /* The picture of a clip as a link. Some clips keep the picture itself, which is a
@@ -174,16 +182,16 @@ BEGIN
   RETURN true;
 END $$;
 
-/* The newest topics of the team, to add clips to */
+/* The topics of the team, to add clips to. The ones somebody worked on last come first. */
 CREATE OR REPLACE FUNCTION public.ext_topics(p_key UUID) RETURNS TABLE (id UUID, topic_name TEXT, created_at TIMESTAMPTZ, clips BIGINT, by_name TEXT)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
 DECLARE me UUID := rankflow_private.user_of(p_key);
 BEGIN
-  RETURN QUERY SELECT s.id, s.topic_name, s.created_at, (SELECT count(*) FROM public.clips c WHERE c.session_id = s.id),
+  RETURN QUERY SELECT s.id, s.topic_name, s.created_at, count(c.session_id),
       CASE WHEN s.user_id <> me THEN (SELECT m.name FROM public.team_members m WHERE m.user_id = s.user_id) END
-    FROM public.sessions s
+    FROM public.sessions s LEFT JOIN public.clips c ON c.session_id = s.id
     WHERE s.user_id IN (SELECT me UNION SELECT y.user_id FROM public.team_members x JOIN public.team_members y USING (team_id) WHERE x.user_id = me)
-    ORDER BY s.created_at DESC LIMIT 20;
+    GROUP BY s.id ORDER BY greatest(s.created_at, max(c.created_at)) DESC LIMIT 500;
 END $$;
 
 CREATE OR REPLACE FUNCTION public.ext_start_session(p_key UUID, p_topic TEXT) RETURNS TABLE (id UUID, topic_name TEXT, created_at TIMESTAMPTZ)
@@ -208,7 +216,10 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.sessions s WHERE s.id = p_session AND rankflow_private.together(me, s.user_id)) THEN
     RAISE EXCEPTION 'This topic was deleted. Pick another one in the extension.';
   END IF;
-  IF p_url !~* '^https?://' OR length(p_url) > 2000 THEN RAISE EXCEPTION 'This link cannot be saved.'; END IF;
+  IF NOT rankflow_private.is_clip_link(p_url) THEN RAISE EXCEPTION 'This link cannot be saved.'; END IF;
+  -- When an answer gets lost on the way, the button is pressed again. That must not save it twice
+  RETURN QUERY SELECT c.id FROM public.clips c WHERE c.session_id = p_session AND c.video_url = p_url LIMIT 1;
+  IF FOUND THEN RETURN; END IF;
   RETURN QUERY INSERT INTO public.clips AS c (session_id, user_id, video_url, thumbnail_url, title, platform, view_count)
     VALUES (p_session, me, p_url, CASE WHEN length(p_thumbnail) < 400000 THEN p_thumbnail END, left(p_title, 500), p_platform, least(greatest(coalesce(p_views, 0), 0), 2147483647)::int) RETURNING c.id;
 END $$;
@@ -218,7 +229,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE me UUID := rankflow_private.user_of(p_key);
 BEGIN
   DELETE FROM public.clips c USING public.sessions s WHERE c.id = p_clip AND s.id = c.session_id
-    AND rankflow_private.together(me, s.user_id) AND (s.user_id = me OR rankflow_private.may_delete(me, coalesce(c.user_id, s.user_id)));
+    AND rankflow_private.together(me, s.user_id) AND (rankflow_private.may_delete(me, s.user_id) OR rankflow_private.may_delete(me, coalesce(c.user_id, s.user_id)));
   RETURN FOUND;
 END $$;
 
@@ -226,7 +237,7 @@ CREATE OR REPLACE FUNCTION public.ext_recent_clips(p_key UUID, p_session UUID) R
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
 DECLARE me UUID := rankflow_private.user_of(p_key);
 BEGIN
-  RETURN QUERY SELECT c.id, c.title, count(*) OVER (), s.user_id = me OR rankflow_private.may_delete(me, coalesce(c.user_id, s.user_id))
+  RETURN QUERY SELECT c.id, c.title, count(*) OVER (), rankflow_private.may_delete(me, s.user_id) OR rankflow_private.may_delete(me, coalesce(c.user_id, s.user_id))
     FROM public.clips c JOIN public.sessions s ON s.id = c.session_id
     WHERE s.id = p_session AND rankflow_private.together(me, s.user_id) ORDER BY c.created_at DESC LIMIT 5;
 END $$;
