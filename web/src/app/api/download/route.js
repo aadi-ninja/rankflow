@@ -1,17 +1,17 @@
 import { NextResponse } from "next/server";
 import { createReadStream, createWriteStream, existsSync } from "fs";
-import { copyFile, mkdtemp, readdir, rm, stat } from "fs/promises";
-import { tmpdir } from "os";
+import { copyFile, readdir, rm, stat } from "fs/promises";
 import path from "path";
 import { Readable } from "stream";
 import { pipeline } from "stream/promises";
 import { detectPlatform } from "@/lib/platforms";
+import { makeFolder, removeFolder } from "@/lib/server/folders";
 import { inLine } from "@/lib/server/lanes";
 import { refuseOthers } from "@/lib/server/local";
 import { log, since } from "@/lib/server/log";
+import { USER_AGENT, isPublic, visit } from "@/lib/server/visit";
 import { ytDlp } from "@/lib/server/ytdlp";
 
-const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
 const DOWNLOAD_TIMEOUT_MS = 5 * 60 * 1000;
 
 // H.264 + AAC first, because every video editor opens it. YouTube and Reddit
@@ -85,7 +85,7 @@ export async function GET(request) {
   jobs.delete(id);
   const { size } = await stat(job.file);
   const stream = createReadStream(job.file);
-  stream.on("close", () => removeFolderOf(job.file)); // sent completely, or the page went away
+  stream.on("close", () => removeFolder(path.dirname(job.file))); // sent completely, or the page went away
   return new NextResponse(Readable.toWeb(stream), {
     headers: {
       "Content-Type": "video/mp4",
@@ -109,7 +109,7 @@ async function runJob(id, job, platform, url) {
     job.state = "failed";
   }
   setTimeout(() => {
-    if (jobs.delete(id) && job.file) removeFolderOf(job.file);
+    if (jobs.delete(id) && job.file) removeFolder(path.dirname(job.file));
   }, KEEP_FILES_MS).unref();
 }
 
@@ -158,7 +158,11 @@ async function handleInstagram(videoUrl, options) {
 
   try {
     const { instagramGetUrl } = await import("instagram-url-direct");
-    const result = await instagramGetUrl(videoUrl);
+    // Without these limits it waits as long as Instagram says, while all other clips wait behind it
+    const result = await Promise.race([
+      instagramGetUrl(videoUrl, { retries: 0, delay: 0 }),
+      new Promise((_, reject) => setTimeout(reject, 30000, new Error("no answer"))),
+    ]);
     if (!result?.url_list?.length) throw new Error("no URLs");
     return await saveUrl(result.url_list[0], "https://www.instagram.com/", options);
   } catch (e) {
@@ -203,12 +207,12 @@ async function downloadWithYtDlp(videoUrl, { onProgress, cookieFile, args = [] }
     }
     await ytDlp(
       [
-        "--no-playlist", "--playlist-items", "1",
+        "--no-playlist", "--playlist-items", "1", "--match-filters", "!is_live", // a live video never ends
         "-f", FORMAT, "-S", "res:1080", "--merge-output-format", "mp4",
         ...args,
         "-o", path.join(dir, "clip.%(ext)s"),
-        "--", videoUrl,
       ],
+      videoUrl,
       { onProgress, timeoutMs: DOWNLOAD_TIMEOUT_MS }
     );
     if (cookieFile) await rm(path.join(dir, "cookies.txt"), { force: true });
@@ -224,11 +228,7 @@ async function downloadWithYtDlp(videoUrl, { onProgress, cookieFile, args = [] }
 
 // ── Files ──
 async function saveUrl(url, referer, { onProgress } = {}) {
-  if (!/^https:\/\//.test(url)) throw new Error("the video has an unusual address"); // another website gave us this address
-  const res = await fetch(url, {
-    headers: { "User-Agent": USER_AGENT, Referer: referer },
-    signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
-  });
+  const { res } = await visit(url, isPublic, { headers: { Referer: referer }, signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
   const type = res.headers.get("content-type") || "";
   if (!res.ok || /text\/html|application\/json/.test(type)) {
     throw new Error(`no video in the response (${res.status})`);
@@ -255,17 +255,4 @@ async function saveUrl(url, referer, { onProgress } = {}) {
     await removeFolder(dir);
     throw err;
   }
-}
-
-// Every download gets a folder of its own in the system's temp folder
-function makeFolder() {
-  return mkdtemp(path.join(tmpdir(), "rankflow-"));
-}
-
-function removeFolder(dir) {
-  return rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
-}
-
-function removeFolderOf(file) {
-  return removeFolder(path.dirname(file));
 }

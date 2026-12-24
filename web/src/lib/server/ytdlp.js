@@ -6,7 +6,9 @@ import { spawn } from "child_process";
 import { existsSync } from "fs";
 import path from "path";
 import { createInterface } from "readline";
+import { detectPlatform } from "@/lib/platforms";
 import { log } from "./log";
+import { visit } from "./visit";
 
 const ROOT = /* turbopackIgnore: true */ process.cwd();
 const TIMEOUT_MS = 5 * 60 * 1000;
@@ -74,7 +76,7 @@ function startWorker() {
       if (message.file) return job.onFile?.(message.file);
       state.jobs.delete(message.id);
       if (message.ok) job.resolve(message.info);
-      else job.reject(new Error(message.error));
+      else job.reject(message.late ? tooLong() : new Error(message.error));
     });
   });
   child.stdin.on("error", () => {});
@@ -85,11 +87,25 @@ function startWorker() {
   return worker;
 }
 
+// Links that only lead to the real one
+const SHORT = /^https?:\/\/(redd\.it|v\.redd\.it|fb\.watch)\/\w+\/?$|reddit\.com\/r\/\w+\/s\/|(facebook|instagram)\.com\/share\//;
+const PLAYLIST = /^https:\/\/v\.redd\.it\/\w+\/DASHPlaylist\.mpd$/;
+
+async function realLink(link) {
+  if (!SHORT.test(link)) return link;
+  const { res, url } = await visit(link, (stop) => detectPlatform(stop), { signal: AbortSignal.timeout(10000) }).catch(() => ({ url: link }));
+  await res?.body?.cancel();
+  return String(url);
+}
+
 /** Runs yt-dlp and returns what it knows about the video. onFile hears about files that are complete before the rest is. */
-export async function ytDlp(given, { onProgress, onFile, timeoutMs = TIMEOUT_MS } = {}) {
+export async function ytDlp(options, givenLink, { onProgress, onFile, timeoutMs = TIMEOUT_MS } = {}) {
+  const link = await realLink(givenLink);
+  // yt-dlp can also open any other website, and follow it into the home network. It may not.
+  const only = PLAYLIST.test(link) ? [] : ["--use-extractors", "default,-generic"];
   // Sometimes a connection goes silent. Try again after 6 seconds, not after 20.
-  const args = ["--socket-timeout", "6", ...given];
-  const youtube = /(^|\.)(youtube\.com|youtu\.be)\//.test(String(args.at(-1)).replace(/^https?:\/\//, ""));
+  const args = ["--socket-timeout", "6", ...only, ...options, "--", link];
+  const youtube = detectPlatform(link) === "YouTube";
   const minutes = Math.ceil((state.pausedUntil - Date.now()) / 60000);
   if (youtube && minutes > 0) throw new Error(`YouTube wants a break. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`);
   try {
@@ -113,19 +129,22 @@ async function download(args, { onProgress, onFile, timeoutMs }) {
   return runOnce(args, onProgress, timeoutMs);
 }
 
+const tooLong = () => Object.assign(new Error("The download took too long."), { timedOut: true });
+
 function ask(worker, args, listeners, timeoutMs) {
   const id = String(state.next++);
   worker.busy++;
   return new Promise((resolve, reject) => {
+    // The copy of yt-dlp stops by itself when the time is over. This is for when it hangs.
     const timer = setTimeout(() => {
       worker.busy--;
       state.jobs.delete(id);
-      reject(Object.assign(new Error("The download took too long."), { timedOut: true }));
-    }, timeoutMs);
+      reject(tooLong());
+    }, timeoutMs + 20000);
     const done = (finish) => (value) => { clearTimeout(timer); worker.busy--; finish(value); };
     state.jobs.set(id, { worker, ...listeners, resolve: done(resolve), reject: done(reject) });
     // Arguments go in as a list, never through a shell, so a link cannot run commands
-    worker.child.stdin.write(JSON.stringify({ id, args }) + "\n");
+    worker.child.stdin.write(JSON.stringify({ id, args, seconds: timeoutMs / 1000 }) + "\n");
   });
 }
 
@@ -158,7 +177,7 @@ function runOnce(args, onProgress, timeoutMs) {
     child.on("close", (code) => {
       clearTimeout(timer);
       if (code === 0) resolve(info);
-      else reject(timedOut ? Object.assign(new Error("The download took too long."), { timedOut }) : fail(new Error(errors)));
+      else reject(timedOut ? tooLong() : fail(new Error(errors)));
     });
   });
 }
@@ -173,8 +192,8 @@ function explain(text) {
   if (/not a bot/i.test(text)) return "YouTube got too many requests and wants a break. Try again in about 5 minutes.";
   if (/confirm your age/i.test(text)) return "YouTube marks this video as 18+, so it only opens with a login. Use another video about this topic.";
   if (/log ?in|cookies|authenticat|private|members-only/i.test(text)) return "This video is private or needs a login.";
-  if (/unavailable|removed|deleted|404/i.test(text)) return "This video is no longer available.";
-  if (/403|429|blocked/i.test(text)) return "The site refused the download. Try again later.";
-  if (/unsupported url|no video/i.test(text)) return "No video was found at this link.";
+  if (/unavailable|removed|deleted|\b404\b/i.test(text)) return "This video is no longer available.";
+  if (/\b(403|429)\b|blocked/i.test(text)) return "The site refused the download. Try again later.";
+  if (/unsupported url|no suitable extractor|no video/i.test(text)) return "No video was found at this link.";
   return "The video could not be downloaded.";
 }

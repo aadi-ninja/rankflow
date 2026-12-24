@@ -1,13 +1,14 @@
 """Keeps yt-dlp loaded, so a download does not have to wait for it to start.
 
-Reads one JSON object per line:  {"id": "...", "args": [yt-dlp arguments], "info": true}
+Reads one JSON object per line:  {"id": "...", "args": [yt-dlp arguments], "seconds": 300}
 Writes one JSON object per line: {"id", "percent"} while loading,
 {"id", "file": "..."} when a file is complete, and at the end
-{"id", "ok": true, "info": {...}} or {"id", "ok": false, "error": "..."}
+{"id", "ok": true, "info": {...}} or {"id", "ok": false, "error": "...", "late": true}
 """
 import json
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import yt_dlp
@@ -41,9 +42,12 @@ class Quiet:
 def work(job):
     log = Quiet()
     highest = 0
+    end = time.monotonic() + job.get("seconds", 300)
 
     def progress(state):
         nonlocal highest
+        if time.monotonic() > end:
+            raise yt_dlp.utils.DownloadCancelled("The download took too long.")
         total = state.get("total_bytes") or state.get("total_bytes_estimate")
         percent = int(100 * state.get("downloaded_bytes", 0) / total) if total else 0
         if percent > highest:
@@ -61,9 +65,11 @@ def work(job):
                 info = next(iter(info["entries"]), None)
         if not info:
             raise RuntimeError("; ".join(log.errors) or "No video was found at this link.")
-        answer({"id": job["id"], "ok": True, "info": {key: info.get(key) for key in KEEP}})
+        result = {"ok": True, "info": {key: info.get(key) for key in KEEP}}
     except BaseException as error:  # yt-dlp also uses SystemExit for wrong arguments
-        answer({"id": job["id"], "ok": False, "error": str(error) or "; ".join(log.errors)})
+        result = {"ok": False, "error": str(error) or "; ".join(log.errors), "late": time.monotonic() > end}
+    # Only now, because the files of a stopped download stay open until the error is forgotten
+    answer({"id": job["id"], **result})
 
 
 if __name__ == "__main__":

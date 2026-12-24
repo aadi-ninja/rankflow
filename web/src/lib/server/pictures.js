@@ -7,11 +7,10 @@ import { detectPlatform } from "@/lib/platforms";
 import { inLine } from "./lanes";
 import { log } from "./log";
 import { DATA } from "./store";
+import { USER_AGENT, isPublic, problem, visit } from "./visit";
 
 const FOLDER = path.join(DATA, "pictures");
-const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
 const MOST_BYTES = 15e6;
-const MOST_HOPS = 4;
 const HOUR = 36e5;
 const ASK_AGAIN_MS = 14 * 24 * HOUR; // for posts that are gone, in case they come back
 const BREAK_MS = HOUR / 2; // after a site refused
@@ -23,13 +22,11 @@ const state = (globalThis.rankflowPictures ??= { waiting: new Map(), busy: new S
 // ── Loading ──
 
 // Picture servers of the supported sites. Everything else is refused, also when one
-// of them sends us on, so no link can reach other things in the home network.
+// of them sends us on.
 const HOSTS = /(^|\.)(tiktokcdn(-us|-eu)?\.com|tiktok\.com|ibyteimg\.com|byteimg\.com|muscdn\.com|cdninstagram\.com|fbcdn\.net|redd\.it|redditmedia\.com|redditstatic\.com|ytimg\.com)$/;
 
-function allowed(link, from) {
-  const url = URL.canParse(link, from) && new URL(link, from);
-  return url && url.protocol === "https:" && !url.port && HOSTS.test(url.hostname) ? url : null;
-}
+const mayLoad = (url) => isPublic(url) && HOSTS.test(url.hostname);
+const pictureLink = (link) => (URL.canParse(link) && mayLoad(new URL(link)) ? new URL(link) : null);
 
 /** What a picture really is, by its first bytes. The name its server gives it may be wrong. */
 export function typeOf(bytes) {
@@ -42,34 +39,22 @@ export function typeOf(bytes) {
   return null;
 }
 
-const problem = (message, more) => Object.assign(new Error(message), more);
-
-async function load(url) {
-  const signal = AbortSignal.timeout(15000);
-  for (let hop = 0; hop < MOST_HOPS; hop++) {
-    const res = await fetch(url, { redirect: "manual", headers: { "User-Agent": USER_AGENT, Referer: `${url.origin}/` }, signal });
-    if (res.status >= 300 && res.status < 400) {
-      await res.body?.cancel();
-      url = allowed(res.headers.get("location"), url);
-      if (!url) throw problem("it leads to an address that is not allowed", { refused: true });
-      continue;
-    }
-    if (!res.ok) {
-      await res.body?.cancel();
-      throw problem(`answer ${res.status}`, { gone: [404, 410].includes(res.status), refused: [401, 403, 429].includes(res.status) });
-    }
-    const parts = [];
-    let size = 0;
-    for await (const part of res.body) {
-      size += part.length;
-      if (size > MOST_BYTES) throw problem("it is too large"); // this also stops the download
-      parts.push(part);
-    }
-    const picture = Buffer.concat(parts);
-    if (!typeOf(picture)) throw problem("it is not a picture");
-    return picture;
+async function load(address, allowed = mayLoad) {
+  const { res } = await visit(address, allowed, { signal: AbortSignal.timeout(15000) });
+  if (!res.ok) {
+    await res.body?.cancel();
+    throw problem(`answer ${res.status}`, { gone: [404, 410].includes(res.status), refused: [401, 403, 429].includes(res.status) });
   }
-  throw problem("it leads in circles");
+  const parts = [];
+  let size = 0;
+  for await (const part of res.body) {
+    size += part.length;
+    if (size > MOST_BYTES) throw problem("it is too large"); // this also stops the download
+    parts.push(part);
+  }
+  const picture = Buffer.concat(parts);
+  if (!typeOf(picture)) throw problem("it is not a picture");
+  return picture;
 }
 
 // ── Keeping ──
@@ -110,13 +95,14 @@ const FIND = {
         const res = await fetch(`https://www.tikwm.com/api/?url=https://www.tiktok.com/@_/${kind}/${id}`, { headers: { "User-Agent": USER_AGENT }, signal: AbortSignal.timeout(20000) });
         const { data, msg } = await res.json();
         if (!data) throw problem(msg || "no answer", { gone: /parsing/i.test(msg) });
-        return load(allowed(data.cover) || allowed(data.origin_cover));
+        return load(data.cover);
       },
     };
   },
   Instagram: (link) => {
     const id = link.match(/\/(?:reels?|p|tv)\/([\w-]+)/)?.[1];
-    return id && { name: `Instagram ${id}`, find: () => load(new URL(`https://www.instagram.com/p/${id}/media/?size=l`)) };
+    const start = `https://www.instagram.com/p/${id}/media/?size=l`;
+    return id && { name: `Instagram ${id}`, find: () => load(start, (url) => url.href === start || mayLoad(url)) };
   },
 };
 
@@ -170,7 +156,7 @@ function useless(url) {
 export async function pictureFor(link, video) {
   const site = detectPlatform(video);
   const post = FIND[site]?.(video);
-  const url = allowed(link);
+  const url = pictureLink(link);
   const name = post?.name || (url && url.href);
   if (!name) return {};
   const kept = await read(name);
