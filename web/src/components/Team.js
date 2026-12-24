@@ -4,7 +4,8 @@ import { useState } from "react";
 import { Confirm, Icon, Sheet, Spinner, plural, useToast } from "@/components/ui";
 import { createTeam, joinTeam, leaveTeam, removeMember, renameMe } from "@/lib/library";
 
-const INSTALLER = "https://github.com/aadi-ninja/rankflow/raw/main/Install-RankFlow.bat";
+// The page of the file, because a direct link only shows its text in the browser
+const INSTALLER = "https://github.com/aadi-ninja/rankflow/blob/main/Install-RankFlow.bat";
 const HUES = [12, 45, 95, 160, 205, 265, 320];
 
 export const firstName = (person) => person?.name.split(/\s+/)[0] || "Someone";
@@ -36,10 +37,12 @@ export function Finders({ topic, people, userId, size = 22 }) {
 
 const invitation = (code) => `Join my RankFlow team:
 
-1. Download this file and double-click it: ${INSTALLER}
-   (Windows may warn about it: More info, then Run anyway.)
-2. Sign in with Google.
-3. Follow the first steps on the page. The team code is ${code}
+1. On your PC, open this page and click the small download arrow at the top right, above the code:
+${INSTALLER}
+2. Double-click the downloaded file. It takes 5 to 10 minutes.
+   (If Chrome asks, choose Keep. If Windows warns, choose More info, then Run anyway.)
+3. Sign in with Google.
+4. Follow the first steps on the page. The team code is ${code}
 
 After that, every clip you save shows up in our library with your name.`;
 
