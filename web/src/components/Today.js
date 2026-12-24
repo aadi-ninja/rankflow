@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import NeedKey from "@/components/NeedKey";
 import { Empty, Icon, PageHead, Glow, Picture, Spinner, VideoCard, formatNumber, plural, timeAgo, useToast } from "@/components/ui";
 import { useApp } from "@/lib/app";
-import { daysOld, pickToday, searchMarket, uploadsOf } from "@/lib/radar";
+import { daysOld, pickToday, uploadsOf } from "@/lib/numbers";
+import { searchMarket } from "@/lib/radar";
 import { useStore } from "@/lib/useStore";
 
 const dayName = () => new Date().toLocaleDateString("en-CA");

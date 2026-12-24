@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Icon, LoadingShots, Sheet, VideoCard, formatNumber, timeAgo, useToast } from "@/components/ui";
 import { useApp } from "@/lib/app";
 import { loadEarly } from "@/lib/finder";
-import { daysOld, madeBefore, searchTopic, titlePrompt } from "@/lib/radar";
+import { daysOld, madeBefore, titlePrompt } from "@/lib/numbers";
+import { searchTopic } from "@/lib/radar";
 import { sameTopic, topicName, topicWords } from "@/lib/topics";
 import { useStore } from "@/lib/useStore";
 

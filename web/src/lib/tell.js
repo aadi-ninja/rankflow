@@ -1,9 +1,8 @@
-"use client";
-
 // Things that happen in the page also show up in the black window
 const last = new Map(); // text -> when, so an error that repeats does not fill the window
 
 export function tell(area, text, kind) {
+  if (typeof window === "undefined") return globalThis.rankflowTell?.(area, text, kind); // the morning message has no page
   const now = Date.now();
   if (kind === "bad" && now - (last.get(text) || 0) < 5000) return;
   if (last.size > 50) last.clear();

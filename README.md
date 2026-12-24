@@ -12,10 +12,14 @@ New here? Read [README_FIRST.txt](README_FIRST.txt).
 | **Discover** | New channels with big views, the fastest videos, hot topics, top channels |
 | **Clip Finder** | Paste ranking videos. It cuts them into clips, joins the ones that repeat, and opens each in Google Lens. Click a video to watch it with every cut marked |
 | **Library** | Clips saved with the extension, one by one or all of a topic in order. Delete clips and topics you don't need |
-| **Channels** | Your channels and your rivals, what works and the biggest hits |
+| **Channels** | Your channels with advice made from your own numbers (make again, stop, how long), your rivals and what works for them |
 | **Plan** | Which topic goes on which channel and when, with a warning for repeats |
 
 Click any topic to see who made it, whether you made it before, and to copy a title request for Claude.
+
+## Morning message
+
+Turn it on under Settings. Windows then starts `scripts/morning.mjs` every day at 6:00 (task "RankFlow morning message"). It works while RankFlow is closed. What it did last is in `tools/morning.log`. For the phone it uses the free app ntfy. One message costs about 1,600 points.
 
 ## Costs
 
@@ -25,7 +29,7 @@ Click any topic to see who made it, whether you made it before, and to copy a ti
 ## Where things are kept
 
 - Topics and clips: in the Supabase database.
-- Channels, plan, searches and split videos: in `web/data` on this PC. Up to 60 split videos are kept.
+- Channels, plan, searches, split videos and the morning message (with your YouTube key while it is on): in `web/data` on this PC. Up to 60 split videos are kept.
 - `tools/yt-dlp`: RankFlow's own video downloader, updated once a day when RankFlow starts.
 
 ## Instagram

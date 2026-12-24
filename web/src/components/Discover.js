@@ -4,7 +4,9 @@ import { useMemo, useState } from "react";
 import NeedKey from "@/components/NeedKey";
 import { Choices, Empty, Icon, LoadingShots, PageHead, Picture, Spinner, VideoCard, formatNumber, plural, timeAgo, useToast } from "@/components/ui";
 import { useApp } from "@/lib/app";
-import { daysOld, groupTopics, searchCost, searchMarket, viewsPerHour } from "@/lib/radar";
+import { daysOld, groupTopics, viewsPerHour } from "@/lib/numbers";
+import { searchCost } from "@/lib/market";
+import { searchMarket } from "@/lib/radar";
 import { useStore } from "@/lib/useStore";
 
 const VIEWS = [

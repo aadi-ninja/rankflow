@@ -1,10 +1,12 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Insights from "@/components/Insights";
 import NeedKey from "@/components/NeedKey";
 import { Choices, Empty, Icon, PageHead, Glow, Picture, Spinner, VideoCard, formatNumber, plural, useToast } from "@/components/ui";
 import { useApp } from "@/lib/app";
-import { daysOld, groupTopics, growth, lastMonth, refreshUploads, uploadsOf, withTimes } from "@/lib/radar";
+import { daysOld, groupTopics, growth, lastMonth, uploadsOf, withTimes } from "@/lib/numbers";
+import { refreshUploads } from "@/lib/radar";
 import { useStore } from "@/lib/useStore";
 import { findChannel } from "@/lib/youtube";
 
@@ -81,9 +83,11 @@ export default function Channels({ active }) {
             </>
           )}
 
-          {topics.length > 0 && (
+          {mine && list.length > 0 && <Insights channels={list} uploads={uploads} />}
+
+          {!mine && topics.length > 0 && (
             <section className="mt-12">
-              <h2 className="heading">{mine ? "What works for you" : "What works for them"}</h2>
+              <h2 className="heading">What works for them</h2>
               <p className="text-muted mt-1 mb-4">Topics made at least twice, compared with the usual views of each channel.</p>
               <ul className="panel divide-y divide-line overflow-hidden">
                 {topics.slice(0, 10).map((t) => (
@@ -105,7 +109,7 @@ export default function Channels({ active }) {
               <div className="grid-shots">
                 {winners.map((v) => (
                   <VideoCard key={v.id} video={v} badge={`${v.times < 10 ? v.times.toFixed(1) : Math.round(v.times)}× usual`}>
-                    <button className="btn btn-small mt-2.5" onClick={() => openTopic(v.title)}>{mine ? "Make more like this" : "Look at topic"}</button>
+                    <button className="btn btn-small mt-2.5" onClick={() => openTopic(v.title)}>Look at topic</button>
                   </VideoCard>
                 ))}
               </div>

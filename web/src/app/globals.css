@@ -148,6 +148,12 @@ a.shot:hover, button.shot:hover { transform: translateY(-3px); }
 .cut-out { background: none; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.22); }
 .cut-now, .cut-now:hover { background: var(--color-mark); color: var(--color-ink); }
 
+/* One Short in the chart. The part you can hit is larger than the dot. */
+.dot { position: absolute; width: 24px; height: 24px; margin: 0 0 -12px -12px; border-radius: 50%; }
+.dot::before { content: ""; position: absolute; inset: 7px; border-radius: 50%; background: var(--color-mark); box-shadow: 0 0 0 2px #151517; transition: inset 0.12s; }
+.dot:hover::before, .dot[data-on]::before { inset: 4px; }
+.dot[data-on] { z-index: 1; }
+
 @keyframes slide { from { transform: translateX(40px); opacity: 0; } }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,5 +1,6 @@
 "use client";
 
+import { formatViews } from "@/lib/numbers";
 import { tell, watchErrors } from "@/lib/tell";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 
@@ -26,13 +27,7 @@ export function Icon({ name, size = 18, className = "" }) {
 
 export const Spinner = () => <span className="spin" role="status" aria-label="Loading" />;
 
-export function formatNumber(n) {
-  if (n == null) return "";
-  for (const [size, letter] of [[1e9, "B"], [1e6, "M"], [1e3, "K"]]) {
-    if (n >= size) return (n / size).toFixed(n / size < 10 ? 1 : 0).replace(/\.0$/, "") + letter;
-  }
-  return String(Math.round(n));
-}
+export const formatNumber = (n) => (n == null ? "" : formatViews(n));
 
 export function timeAgo(date) {
   const hours = (Date.now() - new Date(date)) / 36e5;

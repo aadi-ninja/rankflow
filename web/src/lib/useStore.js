@@ -12,13 +12,17 @@ const listeners = new Set();
 const timers = {};
 const tell = () => listeners.forEach((l) => l());
 
+function take(found) {
+  values = Object.fromEntries(Object.entries(EMPTY).map(([name, empty]) => [name, found[name] ?? empty]));
+  // The morning message used some of today's YouTube points
+  try { if (found.today?.points) localStorage.setItem("rf_points_morning", JSON.stringify(found.today.points)); } catch { /* only the counter is lost */ }
+  tell();
+}
+
 function load() {
   loading ??= fetch(`/api/store?names=${Object.keys(EMPTY).join(",")}`)
     .then((r) => (r.ok ? r.json() : Promise.reject(new Error("The saved lists could not be read."))))
-    .then((found) => {
-      values = Object.fromEntries(Object.entries(EMPTY).map(([name, empty]) => [name, found[name] ?? empty]));
-      tell();
-    })
+    .then(take)
     .catch(() => { loading = null; setTimeout(load, 1500); });
   return loading;
 }
@@ -49,7 +53,19 @@ export function setStore(name, change) {
   timers[name] = setTimeout(() => send(name), 250);
 }
 
+// The morning message changes these lists while a page may still be open
+let readAt = Date.now();
+async function readAgain() {
+  if (!values || document.visibilityState !== "visible" || Date.now() - readAt < 10 * 60e3) return;
+  readAt = Date.now();
+  const found = await fetch(`/api/store?names=${Object.keys(EMPTY).join(",")}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (!found || Object.keys(timers).length) return; // something here was just changed and is not saved yet
+  take(found);
+}
+
 if (typeof window !== "undefined") {
+  window.addEventListener("focus", readAgain);
+  document.addEventListener("visibilitychange", readAgain);
   window.addEventListener("pagehide", () => Object.keys(timers).forEach(send));
 }
 

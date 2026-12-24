@@ -1,5 +1,3 @@
-"use client";
-
 // Everything that asks YouTube. A search costs 100 points, everything else 1.
 // YouTube gives every key 10,000 points a day.
 
@@ -9,19 +7,23 @@ const API = "https://www.googleapis.com/youtube/v3/";
 export const DAILY_POINTS = 10000;
 
 // YouTube's day starts at midnight in California
-const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
+export const pointsDay = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
 
-export function pointsUsed() {
+function counted(name) {
   try {
-    const { day, used } = JSON.parse(localStorage.getItem("rf_points") || "{}");
-    return day === today() ? used : 0;
+    const { day, used } = JSON.parse(localStorage.getItem(name) || "{}");
+    return day === pointsDay() ? used : 0;
   } catch {
     return 0;
   }
 }
 
+/** Today's points: what the pages used, and what the morning message used. */
+export const pointsUsed = () => counted("rf_points") + counted("rf_points_morning");
+
 function count(points) {
-  try { localStorage.setItem("rf_points", JSON.stringify({ day: today(), used: pointsUsed() + points })); } catch { /* only the counter is lost */ }
+  if (typeof window === "undefined") return void (globalThis.rankflowPoints = (globalThis.rankflowPoints || 0) + points);
+  try { localStorage.setItem("rf_points", JSON.stringify({ day: pointsDay(), used: counted("rf_points") + points })); } catch { /* only the counter is lost */ }
 }
 
 /** Asks YouTube, and shows in the black window what was asked and what went wrong. */
@@ -29,7 +31,7 @@ async function ask(path, params, apiKey, points = 1) {
   const what = path + (params.q ? ` "${params.q}"` : "");
   try {
     const answer = await request(path, params, apiKey, points);
-    tell("YouTube", `${what}: ${answer.items?.length ?? 0} found, ${pointsUsed().toLocaleString("en-US")} of ${DAILY_POINTS.toLocaleString("en-US")} points used today`);
+    tell("YouTube", `${what}: ${answer.items?.length ?? 0} found${typeof window === "undefined" ? "" : `, ${pointsUsed().toLocaleString("en-US")} of ${DAILY_POINTS.toLocaleString("en-US")} points used today`}`);
     return answer;
   } catch (err) {
     tell("YouTube", `${what}: ${err.message}`, "bad");

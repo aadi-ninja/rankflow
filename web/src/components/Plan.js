@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Empty, Icon, PageHead, plural } from "@/components/ui";
 import { useApp } from "@/lib/app";
-import { daysOld, madeBefore } from "@/lib/radar";
+import { daysOld, madeBefore } from "@/lib/numbers";
 import { sameTopic } from "@/lib/topics";
 import { useStore } from "@/lib/useStore";
 
