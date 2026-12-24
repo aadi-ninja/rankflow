@@ -87,14 +87,14 @@ function Topic({ topic, onClose }) {
         </>
       }
     >
-      <dl className="grid sm:grid-cols-2 gap-px bg-line border border-line rounded-[14px] overflow-hidden">
-        <div className="bg-panel p-4">
+      <dl className="grid sm:grid-cols-2 gap-3">
+        <div className="panel !rounded-[18px] p-4">
           <dt className="small text-muted">On your channels</dt>
           <dd className="font-semibold mt-0.5">
             {last ? <>Made {timeAgo(last.publishedAt)} on {last.channelTitle}, {formatNumber(last.views)} views</> : mine.length ? "Not made yet" : "Add your channels to check this"}
           </dd>
         </div>
-        <div className="bg-panel p-4">
+        <div className="panel !rounded-[18px] p-4">
           <dt className="small text-muted">On other channels</dt>
           <dd className="font-semibold mt-0.5">
             {live === null && !about.length ? "Checking" : recent.length ? `${recent.length} in the last 30 days, best ${formatNumber(Math.max(...recent.map((v) => v.views)))} views` : "None found in the last 30 days"}

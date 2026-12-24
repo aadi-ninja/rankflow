@@ -69,7 +69,7 @@ export function PageHead({ title, children, text }) {
 
 export function Empty({ title, text, children }) {
   return (
-    <div className="panel px-6 py-14 text-center">
+    <div className="panel px-6 py-16 text-center">
       <h2 className="heading">{title}</h2>
       {text && <p className="text-muted mt-2 max-w-[46ch] mx-auto">{text}</p>}
       {children && <div className="mt-5 flex justify-center gap-2">{children}</div>}
@@ -93,7 +93,7 @@ export function VideoCard({ video, badge, picked, onPick, children }) {
       {badge && <span className="on-shot left-2 bottom-9 !bg-mark text-ink">{badge}</span>}
       <span className="on-shot left-2 bottom-2">{formatNumber(video.views)} views</span>
       {onPick && (
-        <span className={`absolute z-[1] right-2 top-2 grid place-items-center w-7 h-7 rounded-full ${picked ? "bg-mark text-ink" : "bg-bg/80 text-muted"}`}>
+        <span className={`absolute z-[1] right-2 top-2 grid place-items-center w-7 h-7 rounded-full ${picked ? "bg-mark text-ink" : "bg-[rgb(18_18_20/0.74)] text-text"}`}>
           <Icon name={picked ? "check" : "plus"} size={16} />
         </span>
       )}
@@ -102,7 +102,7 @@ export function VideoCard({ video, badge, picked, onPick, children }) {
   return (
     <article className="min-w-0">
       {onPick
-        ? <button type="button" className="shot" aria-pressed={!!picked} aria-label={`Pick ${video.title}`} onClick={onPick} style={picked ? { boxShadow: "0 0 0 3px var(--color-mark)" } : undefined}>{picture}</button>
+        ? <button type="button" className="shot" aria-pressed={!!picked} aria-label={`Pick ${video.title}`} onClick={onPick} style={picked ? { boxShadow: "0 0 0 3px var(--color-mark), 0 12px 32px -10px rgb(255 217 26 / 0.5)" } : undefined}>{picture}</button>
         : <a className="shot" href={video.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${video.title} on YouTube`}>{picture}</a>}
       <h3 className="mt-2.5 text-[14px] font-semibold leading-snug line-clamp-2" title={video.title}>{video.title}</h3>
       <p className="small text-muted mt-0.5 truncate">{[video.channelTitle, timeAgo(video.publishedAt)].filter(Boolean).join(", ")}</p>
@@ -123,7 +123,7 @@ export function Sheet({ open, onClose, title, children, footer }) {
     if (!open && dialog.open) dialog.close();
   }, [open]);
   return (
-    <dialog ref={ref} className="sheet" aria-label={title} onClose={onClose} onClick={(e) => { if (e.target === ref.current) onClose(); }}>
+    <dialog ref={ref} className="sheet float" aria-label={title} onClose={onClose} onClick={(e) => { if (e.target === ref.current) onClose(); }}>
       {open && (
         <>
           <div className="flex items-start justify-between gap-4 px-6 pt-6 pb-4">
@@ -131,7 +131,7 @@ export function Sheet({ open, onClose, title, children, footer }) {
             <button className="btn btn-plain btn-icon" onClick={onClose} aria-label="Close"><Icon name="close" /></button>
           </div>
           <div className="flex-1 overflow-y-auto px-6 pb-8">{children}</div>
-          {footer && <div className="border-t border-line px-6 py-4 flex flex-wrap items-center gap-3 justify-between">{footer}</div>}
+          {footer && <div className="border-t border-line bg-black/20 px-6 py-4 flex flex-wrap items-center gap-3 justify-between">{footer}</div>}
         </>
       )}
     </dialog>
@@ -153,7 +153,7 @@ export function ToastProvider({ children }) {
     <ToastContext.Provider value={show}>
       {children}
       <div aria-live="polite" className="fixed z-[60] bottom-6 left-1/2 -translate-x-1/2 px-4 w-max max-w-[92vw] pointer-events-none">
-        {toast && <p className={`note !bg-raised font-semibold ${toast.bad ? "note-bad" : ""}`}>{toast.text}</p>}
+        {toast && <p className={`float rounded-[15px] px-5 py-3 text-[14px] font-semibold ${toast.bad ? "text-[#ffc2b7]" : ""}`}>{toast.text}</p>}
       </div>
     </ToastContext.Provider>
   );

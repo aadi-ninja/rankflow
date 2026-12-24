@@ -5,13 +5,13 @@ import { Icon, PageHead, Spinner, useToast } from "@/components/ui";
 import { setApiKey } from "@/lib/apiKey";
 import { useApp } from "@/lib/app";
 import { supabase } from "@/lib/supabase";
-import { useVisionKey } from "@/lib/useStore";
+import { useVision } from "@/lib/useStore";
 import { DAILY_POINTS, pointsUsed } from "@/lib/youtube";
 
 export default function Settings({ active }) {
   const { user, apiKey } = useApp();
   const toast = useToast();
-  const [hasVision, saveVision] = useVisionKey();
+  const [vision, saveVision] = useVision();
   const [sync, setSync] = useState(null); // { key, linked }
   const used = active ? pointsUsed() : 0;
 
@@ -41,8 +41,8 @@ export default function Settings({ active }) {
   return (
     <>
       <PageHead title="Settings" />
-      <div className="max-w-2xl grid gap-10">
-        <section>
+      <div className="max-w-2xl grid gap-4">
+        <section className="panel p-6">
           <h2 className="heading">YouTube key</h2>
           <p className="text-muted mt-1 mb-4">For searching Shorts and channels. Make one at <Out href="https://console.cloud.google.com/apis/credentials">Google Cloud</Out>: turn on YouTube Data API v3, then create an API key.</p>
           <KeyForm label="YouTube key" saved={!!apiKey} onSave={saveYouTube} />
@@ -54,7 +54,7 @@ export default function Settings({ active }) {
           )}
         </section>
 
-        <section>
+        <section className="panel p-6">
           <h2 className="heading">Chrome extension</h2>
           <p className="text-muted mt-1 mb-4">Paste this Sync Key into the RankFlow extension. Keep it to yourself: it opens your topics.</p>
           <div className="flex gap-2">
@@ -64,10 +64,27 @@ export default function Settings({ active }) {
           {sync?.linked && <p className="small text-good mt-2">The extension is connected.</p>}
         </section>
 
-        <section>
+        <section className="panel p-6">
           <h2 className="heading">Automatic source search</h2>
-          <p className="text-muted mt-1 mb-4">Optional. With a Google Vision key, the Clip Finder looks for the original video by itself and checks if it is the same clip. The first 1,000 searches a month are free, then Google charges about $3.50 per 1,000. Google asks for a card to turn it on. See <Out href="https://cloud.google.com/vision/pricing">prices</Out>. Google Lens works without it.</p>
-          <KeyForm label="Google Vision key" saved={hasVision} onSave={saveVision} canRemove />
+          <p className="text-muted mt-1 mb-4">Optional. With a Google Vision key, each clip in the Clip Finder gets a Find the source button. Google gives 1,000 searches a month for free. RankFlow stops at {vision.limit || 900}, so you never pay. Google Lens works without it.</p>
+          <KeyForm label="Google Vision key" saved={vision.hasKey} onSave={saveVision} canRemove />
+          {vision.hasKey && (
+            <div className="mt-4">
+              <p className="small text-muted num">{vision.used == null ? "The count could not be read, so the search is off." : `${vision.used} of ${vision.limit} free searches used this month`}</p>
+              <div className="bar mt-2"><i style={{ width: `${Math.min(100, ((vision.used ?? vision.limit) / vision.limit) * 100)}%` }} /></div>
+            </div>
+          )}
+          <details className="mt-5">
+            <summary className="font-semibold">How to get a key</summary>
+            <ol className="list-decimal pl-5 mt-3 grid gap-2 text-muted">
+              <li>Open <Out href="https://console.cloud.google.com/freetrial">Google Cloud</Out> and start the free trial. Google wants a card to check who you are. It does not charge you unless you press Upgrade yourself.</li>
+              <li>Make a <Out href="https://console.cloud.google.com/projectcreate">new project</Out> just for this, so your YouTube key stays apart.</li>
+              <li>Turn on the <Out href="https://console.cloud.google.com/apis/library/vision.googleapis.com">Cloud Vision API</Out> in that project.</li>
+              <li>Open <Out href="https://console.cloud.google.com/apis/credentials">Credentials</Out>, press Create credentials, then API key. Limit the key to the Cloud Vision API.</li>
+              <li>Paste the key above. Use it only in this RankFlow, because only searches made here are counted.</li>
+            </ol>
+            <p className="small text-muted mt-3">The trial lasts 90 days. After that the search stops until you upgrade. The first 1,000 searches a month stay free then too, see <Out href="https://cloud.google.com/vision/pricing">prices</Out>.</p>
+          </details>
         </section>
       </div>
     </>

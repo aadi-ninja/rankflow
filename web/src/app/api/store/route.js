@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { refuseOthers } from "@/lib/server/local";
 import { readStore, writeStore } from "@/lib/server/store";
+import { LIMIT, visionUsed } from "@/lib/server/vision";
 
 const NAMES = ["channels", "uploads", "searches", "today", "plan", "finder"];
 
@@ -11,7 +12,7 @@ export async function GET(request) {
   const names = (new URL(request.url).searchParams.get("names") || "").split(",").filter((n) => NAMES.includes(n));
   const values = await Promise.all(names.map((n) => readStore(n)));
   const secrets = await readStore("secrets", {});
-  return NextResponse.json({ ...Object.fromEntries(names.map((n, i) => [n, values[i]])), hasVisionKey: !!secrets.vision });
+  return NextResponse.json({ ...Object.fromEntries(names.map((n, i) => [n, values[i]])), vision: { hasKey: !!secrets.vision, used: await visionUsed(), limit: LIMIT } });
 }
 
 export async function PUT(request) {

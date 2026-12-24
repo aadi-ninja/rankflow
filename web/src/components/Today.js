@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import NeedKey from "@/components/NeedKey";
+import { useAmbient } from "@/components/Ambient";
 import { Empty, Icon, PageHead, Picture, Spinner, VideoCard, formatNumber, plural, timeAgo, useToast } from "@/components/ui";
 import { useApp } from "@/lib/app";
 import { daysOld, pickToday, searchMarket, uploadsOf } from "@/lib/radar";
@@ -9,7 +10,7 @@ import { useStore } from "@/lib/useStore";
 
 const dayName = () => new Date().toLocaleDateString("en-CA");
 
-export default function Today() {
+export default function Today({ active }) {
   const { apiKey, keyLoaded, openTopic, go } = useApp();
   const toast = useToast();
   const [saved, setSaved] = useStore("today");
@@ -41,6 +42,7 @@ export default function Today() {
   }, [apiKey, ready, saved, search]);
 
   const topics = useMemo(() => (ready ? pickToday({ search: searches["30"], channels, uploads }) : []), [ready, searches, channels, uploads]);
+  useAmbient(active, topics[0]?.video.thumbnail);
   const rivals = useMemo(() => (ready
     ? uploadsOf(channels.filter((c) => !c.mine), uploads).filter((v) => v.times >= 2 && daysOld(v.publishedAt) < 10).sort((a, b) => b.times - a.times).slice(0, 6)
     : []), [ready, channels, uploads]);
@@ -53,11 +55,11 @@ export default function Today() {
       </PageHead>
 
       {keyLoaded && !apiKey ? <NeedKey /> : topics.length ? (
-        <ol className="grid gap-px bg-line border border-line rounded-[14px] overflow-hidden">
+        <ol className="grid gap-3">
           {topics.map((t, i) => (
-            <li key={t.topic} className="bg-panel">
-              <button onClick={() => openTopic(t.topic)} className="w-full text-left grid grid-cols-[44px_72px_minmax(0,1fr)] sm:grid-cols-[72px_84px_minmax(0,1fr)_auto] items-center gap-4 sm:gap-5 p-4 hover:bg-raised transition-colors">
-                <span className={`rank text-center text-[56px] sm:text-[84px] ${i === 0 ? "text-mark" : "text-text"}`}>{i + 1}</span>
+            <li key={t.topic} className="panel panel-link">
+              <button onClick={() => openTopic(t.topic)} className="w-full text-left grid grid-cols-[44px_72px_minmax(0,1fr)] sm:grid-cols-[72px_84px_minmax(0,1fr)_auto] items-center gap-4 sm:gap-5 p-4 rounded-[22px]">
+                <span className={`rank text-center text-[60px] sm:text-[92px] ${i === 0 ? "text-mark" : "rank-glass"}`}>{i + 1}</span>
                 <span className="shot"><Picture src={t.video.thumbnail} eager /></span>
                 <span className="min-w-0">
                   <span className="heading block !text-[21px]">{t.topic}</span>
@@ -73,7 +75,7 @@ export default function Today() {
           ))}
         </ol>
       ) : busy || !ready || !keyLoaded || (apiKey && saved?.day !== dayName()) ? (
-        <div className="grid gap-2" aria-hidden="true">{Array.from({ length: 5 }, (_, i) => <div key={i} className="loading rounded-[14px] h-[140px]" />)}</div>
+        <div className="grid gap-3" aria-hidden="true">{Array.from({ length: 5 }, (_, i) => <div key={i} className="loading rounded-[22px] h-[181px]" />)}</div>
       ) : (
         <Empty title="Nothing stands out today" text="Watch more rival channels, or look through all results yourself.">
           <button className="btn btn-main" onClick={() => go("channels")}>Add rivals</button>

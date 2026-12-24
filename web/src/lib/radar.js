@@ -49,11 +49,40 @@ export async function searchTopic(topic, apiKey) {
 
 // ── Watched channels ──
 export async function refreshUploads(channels, apiKey) {
-  const answers = await Promise.allSettled(channels.map(async (c) => [c.id, { at: Date.now(), videos: await getUploads(c, apiKey) }]));
+  // Subscribers and total views change too
+  const stats = await getChannels(channels.map((c) => c.id), apiKey).catch(() => []);
+  const now = Object.fromEntries(stats.map((c) => [c.id, c]));
+  setStore("channels", (all) => all.map((c) => (now[c.id] ? { ...c, ...now[c.id] } : c)));
+  const before = getStore("uploads") || {};
+  const answers = await Promise.allSettled(channels.map(async (c) => [c.id, {
+    at: Date.now(),
+    videos: await getUploads(c, apiKey),
+    totals: addTotal(before[c.id]?.totals || (before[c.id] ? [{ at: before[c.id].at, views: c.totalViews }] : []), now[c.id]?.totalViews),
+  }]));
   const found = answers.filter((a) => a.status === "fulfilled").map((a) => a.value);
   if (found.length) setStore("uploads", (all) => ({ ...all, ...Object.fromEntries(found) }));
   const failed = answers.find((a) => a.status === "rejected");
   if (failed && !found.length) throw failed.reason;
+}
+
+// YouTube only tells the views of all time. One note a day shows how they grow.
+function addTotal(totals, views) {
+  if (!views) return totals;
+  const day = (at) => new Date(at).toDateString();
+  return [...totals.filter((t) => day(t.at) !== day(Date.now())), { at: Date.now(), views }].slice(-40);
+}
+
+/** New views on all videos of a channel, in the last 30 days or since the first note. */
+export function growth(totals = []) {
+  const last = totals.at(-1);
+  const first = totals.find((t) => last.at - t.at < 30.5 * DAY);
+  return last && last.at - first.at > 0.8 * DAY ? { views: last.views - first.views, since: first.at } : null;
+}
+
+/** What the Shorts posted in the last 30 days did together. */
+export function lastMonth(videos = []) {
+  const recent = videos.filter((v) => daysOld(v.publishedAt) < 30);
+  return { count: recent.length, views: recent.reduce((sum, v) => sum + v.views, 0), best: recent.reduce((best, v) => Math.max(best, v.views), 0) };
 }
 
 /**

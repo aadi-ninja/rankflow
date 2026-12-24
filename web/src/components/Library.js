@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useAmbient } from "@/components/Ambient";
 import { Empty, Icon, LoadingShots, PageHead, Picture, Spinner, formatNumber, plural, timeAgo, useToast } from "@/components/ui";
 import { useApp } from "@/lib/app";
 import { prepareDownload, saveDownload } from "@/lib/downloads";
@@ -37,6 +38,8 @@ export default function Library({ active }) {
   const shown = (sessions || []).filter((s) => matches(s, query));
   const session = shown.find((s) => s.id === chosen) || shown[0] || null;
   const list = session ? clips[session.id] : null;
+
+  useAmbient(active, list?.[0] ? pictureOf(list[0]) : null);
 
   // Clips saved with the extension show up when coming back to this page
   useEffect(() => {
@@ -110,11 +113,11 @@ export default function Library({ active }) {
         <div className="lg:sticky lg:top-8">
           <input className="field" type="search" placeholder="Search topics" aria-label="Search topics" value={query} onChange={(e) => { setQuery(e.target.value); setChosen(null); }} />
           <ul className="mt-3 max-h-[38vh] lg:max-h-[calc(100dvh-190px)] overflow-y-auto grid gap-0.5">
-            {!sessions && Array.from({ length: 7 }, (_, i) => <li key={i} className="loading rounded-[9px] h-14" />)}
+            {!sessions && Array.from({ length: 7 }, (_, i) => <li key={i} className="loading rounded-[14px] h-14" />)}
             {shown.map((s) => (
               <li key={s.id}>
                 <button onClick={() => setChosen(s.id)} onMouseEnter={() => loadClips(s.id)} aria-current={s.id === session?.id ? "true" : undefined}
-                  className={`w-full text-left px-3 py-2.5 rounded-[9px] ${s.id === session?.id ? "bg-raised" : "hover:bg-panel"}`}>
+                  className={`w-full text-left px-3.5 py-2.5 rounded-[14px] ${s.id === session?.id ? "nav-on" : "hover:bg-panel"}`}>
                   <span className="block font-semibold truncate">{s.topic_name}</span>
                   <span className="small text-muted num">{plural(s.clips?.[0]?.count ?? 0, "clip")}, {timeAgo(s.created_at)}{s.status === "active" ? <span className="text-mark">, open now</span> : ""}</span>
                 </button>

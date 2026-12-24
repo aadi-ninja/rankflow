@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Ambient from "@/components/Ambient";
 import AuthProvider, { useAuth } from "@/components/AuthProvider";
 import Channels from "@/components/Channels";
 import ClipFinder from "@/components/ClipFinder";
@@ -71,15 +72,15 @@ function App() {
 
   return (
     <AppContext.Provider value={app}>
-      <div className="md:grid md:grid-cols-[208px_minmax(0,1fr)] min-h-dvh">
-        <nav aria-label="Pages" className="sticky top-0 z-40 bg-bg border-b md:border-b-0 md:border-r border-line md:h-dvh flex md:flex-col gap-1 p-2 md:p-4 overflow-x-auto">
-          <div className="hidden md:block px-3 pt-2 pb-6"><Logo /></div>
+      <div className="md:grid md:grid-cols-[236px_minmax(0,1fr)] min-h-dvh">
+        <nav aria-label="Pages" className="float sticky top-0 md:top-3 z-40 md:m-3 md:mr-0 md:rounded-[26px] md:h-[calc(100dvh-24px)] flex md:flex-col gap-1 p-2 md:p-3.5 overflow-x-auto">
+          <div className="hidden md:block px-3 pt-3 pb-6"><Logo /></div>
           {PAGES.map((p) => (
             <button
               key={p.id}
               onClick={() => go(p.id)}
               aria-current={page === p.id ? "page" : undefined}
-              className={`flex items-center gap-3 px-3 min-h-10 rounded-[9px] text-[14px] font-semibold whitespace-nowrap transition-colors ${page === p.id ? "bg-raised text-text" : "text-muted hover:text-text"}`}
+              className={`flex items-center gap-3 px-3 min-h-11 rounded-[14px] text-[14px] font-semibold whitespace-nowrap transition-colors ${page === p.id ? "nav-on text-text" : "text-muted hover:text-text hover:bg-panel"}`}
             >
               <Icon name={p.id} className={page === p.id ? "text-mark" : ""} />
               {p.label}
@@ -90,7 +91,7 @@ function App() {
             <button onClick={signOut} className="hover:text-text underline underline-offset-4 decoration-line">Sign out</button>
           </div>
         </nav>
-        <main className="min-w-0 px-5 md:px-10 py-8 md:py-10 max-w-[1320px] w-full">
+        <main className="min-w-0 px-5 md:pl-9 md:pr-10 py-8 md:py-11 max-w-[1340px] w-full">
           {PAGES.filter((p) => opened.includes(p.id)).map(({ id, Page }) => (
             <section key={id} hidden={page !== id}><Page active={page === id} /></section>
           ))}
@@ -111,5 +112,5 @@ export function Logo({ size = 22 }) {
 }
 
 export default function Home() {
-  return <AuthProvider><ToastProvider><App /></ToastProvider></AuthProvider>;
+  return <AuthProvider><ToastProvider><Ambient /><App /></ToastProvider></AuthProvider>;
 }

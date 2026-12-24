@@ -101,13 +101,25 @@ export async function findChannel(text, apiKey) {
   return answer.items?.[0] ? asChannel(answer.items[0]) : null;
 }
 
-/** The newest uploads of a channel, with their views. Costs 2 points. */
-export async function getUploads(channel, apiKey, max = 50) {
+/**
+ * The newest uploads of a channel, with their views: at least 50, and always
+ * the whole last month. Costs 2 points for every 50.
+ */
+export async function getUploads(channel, apiKey) {
+  const ids = [];
+  let pageToken;
   try {
-    const list = await ask("playlistItems", { part: "contentDetails", playlistId: channel.uploads, maxResults: max }, apiKey);
-    return await getVideos((list.items || []).map((i) => i.contentDetails.videoId), apiKey);
+    for (let page = 0; page < 6; page++) {
+      const list = await ask("playlistItems", { part: "contentDetails", playlistId: channel.uploads, maxResults: 50, pageToken }, apiKey);
+      const items = (list.items || []).map((i) => i.contentDetails);
+      ids.push(...items.map((i) => i.videoId));
+      pageToken = list.nextPageToken;
+      const oldest = items.at(-1)?.videoPublishedAt;
+      if (!pageToken || !oldest || Date.now() - new Date(oldest) > 31 * 864e5) break;
+    }
   } catch (err) {
     if (err.status === 404) return []; // nothing uploaded yet
     throw err;
   }
+  return getVideos(ids, apiKey);
 }

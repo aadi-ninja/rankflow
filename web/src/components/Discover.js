@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import NeedKey from "@/components/NeedKey";
+import { useAmbient } from "@/components/Ambient";
 import { Choices, Empty, Icon, LoadingShots, PageHead, Picture, Spinner, VideoCard, formatNumber, plural, timeAgo, useToast } from "@/components/ui";
 import { useApp } from "@/lib/app";
 import { daysOld, groupTopics, searchCost, searchMarket, viewsPerHour } from "@/lib/radar";
@@ -20,7 +21,7 @@ const AGES = [30, 60, 90].map((n) => ({ value: n, label: `Under ${n} days old` }
 const MINIMUM = [[1e5, "100K"], [1e6, "1M"], [5e6, "5M"], [1e7, "10M"]].map(([value, label]) => ({ value, label: `${label}+ views` }));
 const SHOWN = 60;
 
-export default function Discover() {
+export default function Discover({ active }) {
   const { apiKey, keyLoaded, openTopic } = useApp();
   const toast = useToast();
   const [searches] = useStore("searches");
@@ -61,6 +62,8 @@ export default function Discover() {
     }
     return Object.values(all).filter((c) => c.views >= least).sort((a, b) => b.views - a.views);
   }, [found, least]);
+
+  useAmbient(active, { new: newest[0], fast: fastest[0], topics: topics[0]?.videos[0], channels: channels[0]?.videos[0] }[view]?.thumbnail);
 
   const empty = { new: !newest.length, fast: !fastest.length, topics: !topics.length, channels: !channels.length }[view];
 

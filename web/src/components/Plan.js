@@ -55,7 +55,7 @@ export default function Plan() {
                   {items.map((p) => {
                     const warn = warning(p);
                     return (
-                      <li key={p.id} className="panel p-3.5">
+                      <li key={p.id} className="panel !rounded-[18px] p-4">
                         <div className="flex items-start gap-2">
                           <button className="flex-1 text-left font-semibold hover:text-mark" onClick={() => openTopic(p.topic)}>{p.topic}</button>
                           <button className="btn btn-plain btn-icon btn-small -mt-1 -mr-1.5" aria-label={`Delete ${p.topic}`} onClick={() => setPlan((all) => all.filter((x) => x.id !== p.id))}><Icon name="trash" size={16} /></button>

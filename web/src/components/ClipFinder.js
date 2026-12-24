@@ -1,13 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useAmbient } from "@/components/Ambient";
 import { Empty, Icon, PageHead, Picture, Spinner, formatNumber, plural, timeAgo, useToast } from "@/components/ui";
 import { useApp } from "@/lib/app";
 import { askFinder, loadEarly } from "@/lib/finder";
 import { saveClip, useLibrary } from "@/lib/library";
 import { detectPlatform } from "@/lib/platforms";
 import { topicName } from "@/lib/topics";
-import { getStore, useStore, useVisionKey } from "@/lib/useStore";
+import { getStore, setVisionUsed, useStore, useVision } from "@/lib/useStore";
 
 const MAX_LINKS = 8;
 const LENS_AT_ONCE = 5; // many searches in one moment make Google ask if you are a robot
@@ -171,7 +172,7 @@ function buildClips(job, notes) {
 
 function Results({ job, notes, change, active, onRetry, onBack }) {
   const toast = useToast();
-  const [hasKey] = useVisionKey();
+  const [vision] = useVision();
   const [chosen, setChosen] = useState({}); // clip id -> { picture, noList }
   const clips = useMemo(() => buildClips(job, notes), [job, notes]);
   const working = job.videos.filter((v) => !["ready", "failed"].includes(v.state));
@@ -182,6 +183,7 @@ function Results({ job, notes, change, active, onRetry, onBack }) {
   const next = (fresh.length ? fresh : open).slice(0, LENS_AT_ONCE);
   const markOpened = (ids) => change((r) => ({ opened: [...new Set([...r.opened, ...ids])] }));
   const first = job.videos.find((v) => v.info)?.info.title;
+  useAmbient(active, youtubePicture(job.videos[0]?.url));
 
   const lensUrl = (clip, wait = 0) => {
     const { picture = 0, noList } = chosen[clip.id] || {};
@@ -227,6 +229,10 @@ function Results({ job, notes, change, active, onRetry, onBack }) {
         </p>
       )}
 
+      {vision.hasKey && clips.length > 0 && (
+        <p className="small text-muted num mb-5">{vision.used == null ? "The free Google searches could not be counted, so they are off." : `${Math.max(0, vision.limit - vision.used)} free Google searches left this month. Each clip you look up uses one.`}</p>
+      )}
+
       {clips.length ? (
         <div className="grid gap-x-4 gap-y-8 grid-cols-[repeat(auto-fill,minmax(212px,1fr))]">
           {clips.map((clip) => (
@@ -235,7 +241,7 @@ function Results({ job, notes, change, active, onRetry, onBack }) {
               clip={clip}
               total={job.videos.length}
               active={active}
-              hasKey={hasKey}
+              hasKey={vision.hasKey}
               lens={lensUrl(clip)}
               opened={notes.opened.includes(clip.id)}
               onLens={() => markOpened([clip.id])}
@@ -253,7 +259,7 @@ function Results({ job, notes, change, active, onRetry, onBack }) {
           ))}
         </div>
       ) : working.length ? (
-        <div className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(212px,1fr))]" aria-hidden="true">{Array.from({ length: 5 }, (_, i) => <div key={i} className="loading rounded-[10px] aspect-[4/5]" />)}</div>
+        <div className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(212px,1fr))]" aria-hidden="true">{Array.from({ length: 5 }, (_, i) => <div key={i} className="loading rounded-[16px] aspect-[4/5]" />)}</div>
       ) : <Empty title="No clips were found" text="The videos could not be loaded. Try other links." />}
     </>
   );
@@ -269,6 +275,7 @@ function ClipCard({ clip, total, active, hasKey, lens, opened, onLens, topic, ch
     setFound({ busy: true });
     try {
       const result = await askFinder("/search", { ...picture, nolist: choice.noList });
+      setVisionUsed(result.used);
       setFound(result);
       // Look at each video to see if it really is this clip
       for (const candidate of result.videos.slice(0, 4)) {
@@ -294,7 +301,7 @@ function ClipCard({ clip, total, active, hasKey, lens, opened, onLens, topic, ch
         <span className="on-shot left-2 bottom-2">{clock(clip.start)}, {Math.max(1, Math.round(clip.end - clip.start))}s</span>
         {clip.uses > 1 && <span className="on-shot left-2 top-2 !bg-mark text-ink">In {clip.uses} of {total} videos</span>}
         <button
-          className={`absolute z-[1] right-2 top-2 grid place-items-center w-8 h-8 rounded-full ${done ? "bg-mark text-ink" : "bg-bg/80 text-text hover:bg-bg"}`}
+          className={`absolute z-[1] right-2 top-2 grid place-items-center w-8 h-8 rounded-full ${done ? "bg-mark text-ink" : "bg-[rgb(18_18_20/0.74)] text-text hover:bg-black"}`}
           onClick={() => onDone(!done)} aria-pressed={done} aria-label={done ? "Not finished yet" : "Mark as finished"} title={done ? "Finished" : "Mark as finished"}
         ><Icon name="check" size={16} /></button>
       </div>
