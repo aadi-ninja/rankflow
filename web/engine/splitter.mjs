@@ -8,7 +8,8 @@
 // 4. Group the shots into clips with the help of the ranking list on the screen.
 
 import { spawn } from "child_process";
-import { readRanks } from "./ranks.mjs";
+import { rankClips, readRanks } from "./ranks.mjs";
+import { markRepeats, ownFrames } from "./repeats.mjs";
 
 const W = 90;
 const H = 160;
@@ -216,7 +217,7 @@ function isStill(frames, box, { start, end }) {
   return moves.length > 2 && moves.sort((a, b) => a - b)[Math.floor(moves.length * 0.7)] < 0.2;
 }
 
-/** Finds the shots, then groups them into clips. Times are in seconds. */
+/** Finds the shots, then groups them into clips. Times are in seconds. "list" is what the ranking list on the screen says. */
 export function findClips(frames, box, grey, cards = frames.map((f) => isCard(f, box))) {
   const info = frames.map((f) => describe(f, box));
   // What is not a clip: black gaps and plain cards with text
@@ -268,8 +269,12 @@ export function findClips(frames, box, grey, cards = frames.map((f) => isCard(f,
     if (a.part === b.part && b.start - a.end < 0.3 && sameScene(at(a.end - 0.2), at(b.start + 0.1)) > 0.85) shots.splice(i - 1, 2, { ...a, end: b.end });
   }
 
-  const read = (list) => (grey && !byGaps ? readRanks(grey, list, (a, b) => colourChange(middle(list[a]), middle(list[b]))) : { answer: [], late: [] });
-  let { answer, late, own } = read(shots);
+  const read = (list) => {
+    if (!grey) return { answer: [], late: [] };
+    const said = readRanks(grey, list, (a, b) => colourChange(middle(list[a]), middle(list[b])));
+    return byGaps ? { answer: [], late: [], list: said.list, names: said.names, titles: said.titles } : said; // the gaps are surer than the list
+  };
+  let { answer, late, own, list, names, titles } = read(shots);
   // Is it another scene after this moment? A flash or a shake is over a moment later.
   const isOther = (i) => [0.3, 0.6, 0.9].every((t) => sameScene(at(i / FPS - 0.4), at(i / FPS + t)) < 0.6);
   if (own) {
@@ -279,7 +284,7 @@ export function findClips(frames, box, grey, cards = frames.map((f) => isCard(f,
       const n = more.findIndex((s) => i / FPS - s.start > 0.8 && s.end - i / FPS > 0.8);
       if (n >= 0) more.splice(n, 1, { ...more[n], end: i / FPS }, { ...more[n], start: i / FPS, soft: true });
     }
-    if (more.length > shots.length) { shots.splice(0, shots.length, ...more); ({ answer } = read(shots)); }
+    if (more.length > shots.length) { shots.splice(0, shots.length, ...more); ({ answer, list, names, titles } = read(shots)); }
   }
   // A name that comes long after the cut can mean that there was one more cut
   for (const { shot, at: moment, second } of late.sort((a, b) => b.shot - a.shot || b.at - a.at)) {
@@ -319,13 +324,16 @@ export function findClips(frames, box, grey, cards = frames.map((f) => isCard(f,
     if (together) last.shots.push(shot);
     else clips.push({ shots: [shot], part: shot.part });
   });
-  return clips.map((c) => ({ start: c.shots[0].start, end: c.shots[c.shots.length - 1].end, shots: c.shots.map(({ start, end }) => ({ start, end })) }));
+  return {
+    list: { names, titles, rows: list?.rows },
+    clips: clips.map((c) => ({ start: c.shots[0].start, end: c.shots[c.shots.length - 1].end, shots: c.shots.map(({ start, end }) => ({ start, end })) })),
+  };
 }
 
 // Clips in one video often have different heights. This takes the black bars off
 // one clip, together with a title that stands on them.
 function clipBox(frames, clip, box) {
-  const all = frames.slice(Math.round(clip.start * FPS) + 1, Math.max(Math.round(clip.start * FPS) + 2, Math.round(clip.end * FPS) - 1));
+  const all = ownFrames(frames, clip);
   const step = Math.max(1, Math.floor(all.length / 12));
   const picked = all.filter((_, i) => i % step === 0);
   // Dark in a good part of the row at every moment: a bar, even with a wide title on it
@@ -361,7 +369,9 @@ export async function splitVideo(file, { big = false } = {}) {
   const cards = frames.map((f) => isCard(f, rough));
   const filmed = frames.filter((_, i) => !cards[i]);
   const box = cards.includes(true) && filmed.length > FPS ? movingBox(filmed) : rough;
-  const clips = findClips(frames, box, grey, cards);
+  const found = findClips(frames, box, grey, cards);
+  const clips = markRepeats(frames, { ...size, box }, found.clips);
+  rankClips(clips, found.list);
   const even = (n) => Math.floor(n / 2) * 2;
   const inPixels = (b) => ({
     x: even((b.left / W) * size.width),

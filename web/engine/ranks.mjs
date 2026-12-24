@@ -112,6 +112,16 @@ export function readRanks(frames, shots, distance) {
   const list = findList(steady);
   if (!list) return { answer, late: [] };
 
+  // The title right above the list can look like its first row. It is much longer than a name, and always there
+  const always = Array.from({ length: list.rows }, (_, row) => {
+    const middle = Math.round(list.first + row * list.step);
+    let n = 0;
+    for (let y = middle - 5; y <= Math.min(H - 1, middle + 5); y++) for (let x = list.left + NUMBER + 1; x < WIDE; x++) n += steady[y * WIDE + x];
+    return n;
+  });
+  let titles = 0;
+  while (always[titles] > 400) titles++;
+
   // Above 1: the same name in both. Longer names count more, short ones have to fit better.
   const alike = (a, b, row) => {
     const middle = Math.round(list.first + row * list.step);
@@ -172,6 +182,13 @@ export function readRanks(frames, shots, distance) {
     r.since = r.shows.findIndex((v, s) => s < count - 1 && (v >= 0.9 || (v >= 0.75 && r.shows[s + 1] >= 0.9)) && steady(s));
     if (r.since < 0) r.since = null;
   }
+  // Does a shot have some text in this row? Text stands still, a picture moves.
+  const ink = (row, s) => {
+    const middle = Math.round(list.first + row * list.step);
+    let n = 0;
+    for (let y = middle - 4; y <= Math.min(H - 1, middle + 4); y++) for (let x = list.left + NUMBER + 1; x < list.left + NUMBER + 15; x++) if (Math.abs(looks[s][y * WIDE + x]) > 0.5) n++;
+    return n;
+  };
   const staying = all.filter((r) => r.since !== null);
   const starts = new Set(staying.map((r) => r.since).filter((s) => s > 0));
 
@@ -182,7 +199,13 @@ export function readRanks(frames, shots, distance) {
       const changes = all.some(({ runs }) => runs.some((r) => r.from === i + 1 || r.to === i));
       if (inside && !changes) answer[i] = 1;
     }
-    return { answer, list, late: [], own: true };
+    // The row with text in a shot is the one of its clip
+    const names = shots.flatMap((shot, s) => {
+      const [first, second] = all.map(({ row }) => ({ row, much: ink(row, s) })).sort((a, b) => b.much - a.much);
+      return first.much >= 14 && first.much > second.much * 1.6 ? [{ row: first.row, at: shot.start }] : [];
+    });
+    if (!titles && always[0] > 40 && always[0] > 1.5 * Math.max(...always.slice(1))) titles = 1; // its lower edge
+    return { answer, list, late: [], own: true, names, titles };
   }
 
   // Can the names that must be there be read in this shot?
@@ -190,13 +213,6 @@ export function readRanks(frames, shots, distance) {
     const there = staying.filter((r) => r.since <= s);
     return there.length === 0 || there.filter((r) => r.shows[s] >= 0.65).length >= there.length * 0.6;
   });
-  // Does a shot have some text in this row? Text stands still, a picture moves.
-  const ink = (row, s) => {
-    const middle = Math.round(list.first + row * list.step);
-    let n = 0;
-    for (let y = middle - 4; y <= Math.min(H - 1, middle + 4); y++) for (let x = list.left + NUMBER + 1; x < list.left + NUMBER + 15; x++) if (Math.abs(looks[s][y * WIDE + x]) > 0.5) n++;
-    return n;
-  };
   const usual = staying.map((r) => ink(r.row, count - 1)).sort((a, b) => a - b)[staying.length >> 1];
   answer.fill(1);
   const unsure = (cut) => { if (answer[cut] === 1) answer[cut] = 0; };
@@ -226,10 +242,12 @@ export function readRanks(frames, shots, distance) {
     return { at: shot.start, sure: false };
   };
   const late = [];
+  const names = []; // which row gets its name when
   const clear = readable.filter(Boolean).length >= count * 0.7;
   for (const since of [0, ...order]) {
     const shot = shots[since];
-    const moments = staying.filter((r) => r.since === since).map(appears).sort((a, b) => a.at - b.at);
+    const moments = staying.filter((r) => r.since === since).map((r) => ({ row: r.row, ...appears(r) })).sort((a, b) => a.at - b.at);
+    names.push(...moments);
     // The title and names that are there from the first moment on say nothing
     const news = since ? moments : moments.filter((m) => m.at > 0.4);
     if (!news.length) continue;
@@ -260,5 +278,35 @@ export function readRanks(frames, shots, distance) {
     while (s - 1 > lastStart && ink(row, s - 1) > usual * 0.5) s--;
     for (; s < count; s++) unsure(s - 1);
   }
-  return { answer, list, late };
+  return { answer, list, late, names, titles };
+}
+
+/** Writes the number on the list into every clip, as "rank". Clips without a sure one get none. */
+export function rankClips(clips, { names = [], rows = 0, titles = 0 } = {}) {
+  const count = clips.length;
+  if (count < 3 || !names.length) return;
+  const of = clips.map(({ start, end }) => [...new Set(names.filter((n) => n.at >= start - 0.35 && n.at < end - 0.3).map((n) => n.row + 1))]);
+  for (const list of of) list.splice(0, list.length, ...list.filter((r) => r > titles).map((r) => r - titles));
+  rows -= titles;
+  // Most videos count down or up without leaving a number out
+  let best = null;
+  for (const step of [-1, 1]) for (let first = 1; first <= rows + 1; first++) {
+    const last = first + step * (count - 1);
+    if (last < 1 || last > rows) continue;
+    const fits = of.filter((list, i) => list.includes(first + step * i)).length;
+    const against = of.filter((list, i) => list.length && !list.includes(first + step * i)).length;
+    if (fits >= 3 && !against && fits >= count * 0.5 && !(best?.fits >= fits)) best = { fits, first, step };
+  }
+  if (best) {
+    if (best.first > rows) best.first--; // the names come at the end of their clip, together with the next one
+    return void clips.forEach((clip, i) => { clip.rank = best.first + best.step * i; });
+  }
+  if (of.filter((list) => list.length === 1).length < count * 0.6) return;
+
+  const taken = (r) => of.filter((list) => list.length === 1 && list[0] === r).length;
+  clips.forEach((clip, i) => { if (of[i].length === 1 && taken(of[i][0]) === 1) clip.rank = of[i][0]; });
+  // Only one clip and one number are left
+  const without = clips.filter((c) => !c.rank);
+  const free = Array.from({ length: rows }, (_, i) => i + 1).filter((r) => !clips.some((c) => c.rank === r));
+  if (without.length === 1 && free.length === 1) [without[0].rank] = free;
 }

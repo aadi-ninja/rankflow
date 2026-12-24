@@ -1,6 +1,7 @@
 // Runs the heavy picture work in its own thread, so the website never waits for it.
 import { parentPort } from "worker_threads";
-import { FPS, splitVideo } from "./splitter.mjs";
+import { ownFrames } from "./repeats.mjs";
+import { splitVideo } from "./splitter.mjs";
 import { SAME_CLIP, clearPictures, prepare, similarity } from "./matcher.mjs";
 
 const TASKS = {
@@ -13,7 +14,7 @@ const TASKS = {
     return { ...video, frames: shared, frameSize: frames[0].length };
   },
 
-  // Two videos: which clips they share. "clips" is a list of { start, end }
+  // Two videos: which clips they share. "clips" is a list of { shots }
   match({ a, b }) {
     const [left, right] = [a, b].map(prepared);
     const found = [];
@@ -43,7 +44,7 @@ function prepared(video) {
   if (!clips) {
     const frames = [];
     for (let i = 0; i < video.frames.length; i += video.frameSize) frames.push(video.frames.subarray(i, i + video.frameSize));
-    clips = video.clips.map((clip) => prepare(framesOf(frames, clip), video.box, video));
+    clips = video.clips.map((clip) => prepare(ownFrames(frames, clip), video.box, video));
   }
   if (name) {
     kept.delete(name);
@@ -54,8 +55,6 @@ function prepared(video) {
   }
   return clips;
 }
-
-const framesOf = (frames, { start, end }) => frames.slice(Math.round(start * FPS) + 1, Math.max(Math.round(start * FPS) + 4, Math.round(end * FPS) - 1));
 
 parentPort.on("message", async ({ id, task, input }) => {
   try {

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Empty, Icon, PageHead, Glow, Picture, Spinner, plural, timeAgo, useToast } from "@/components/ui";
 import VideoCheck, { cutList } from "@/components/VideoCheck";
+import Viewers, { CommentList, Said, useViewers, youtubeId } from "@/components/Viewers";
 import { useApp } from "@/lib/app";
 import { askFinder, clock, loadEarly, pictureUrl } from "@/lib/finder";
 import { own } from "@/lib/own";
@@ -129,7 +130,7 @@ export default function ClipFinder({ active }) {
 }
 
 const youtubePicture = (url) => {
-  const id = url?.match(/(?:youtu\.be\/|\/shorts\/|[?&]v=)([\w-]{11})/)?.[1];
+  const id = youtubeId(url);
   return id ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : null;
 };
 
@@ -140,14 +141,18 @@ function buildClips(job, notes) {
   const parent = new Map([...nodes.keys()].map((n) => [n, n]));
   const root = (n) => (parent.get(n) === n ? n : root(parent.get(n)));
   const link = (a, b) => { if (nodes.has(a) && nodes.has(b)) parent.set(root(b), root(a)); };
+  const videosOf = (n) => [...nodes.values()].filter((x) => root(x.id) === root(n)).map((x) => x.key);
   for (const id of notes.joined) {
     const n = nodes.get(id);
     if (n) link(`${n.key}:${n.index - 1}`, id);
   }
-  for (const { a, b } of job.shared) {
+  // The surest pairs first. Two clips of one video are never the same clip, so a pair that would bring them together is wrong.
+  for (const { a, b } of [...job.shared].sort((x, y) => y.score - x.score)) {
     const x = `${a.key}:${a.clip}`;
     const y = `${b.key}:${b.clip}`;
-    if (!notes.apart.includes(x) && !notes.apart.includes(y)) link(x, y);
+    if (!nodes.has(x) || !nodes.has(y) || notes.apart.includes(x) || notes.apart.includes(y) || root(x) === root(y)) continue;
+    const there = new Set(videosOf(x));
+    if (!videosOf(y).some((key) => there.has(key))) link(x, y);
   }
   const groups = new Map();
   for (const n of nodes.values()) {
@@ -175,6 +180,8 @@ function Results({ job, notes, change, active, onRetry, onBack }) {
   const [chosen, setChosen] = useState({}); // clip id -> { picture, noList }
   const [watched, setWatched] = useState(null); // key of the video that is open
   const clips = useMemo(() => buildClips(job, notes), [job, notes]);
+  const [reading, setReading] = useState(null); // card whose comments are open
+  const viewers = useViewers(job, clips, notes.names);
   const working = job.videos.filter((v) => !["ready", "failed"].includes(v.state));
   const failed = job.videos.filter((v) => v.state === "failed");
   const loaded = job.videos.filter((v) => v.info);
@@ -252,6 +259,12 @@ function Results({ job, notes, change, active, onRetry, onBack }) {
         </p>
       )}
 
+      <Viewers
+        viewers={viewers} clips={clips} done={job.done} onOpen={setReading}
+        onName={(key, word, clip) => change((r) => ({ names: { ...r.names, [key]: { ...r.names?.[key], [word]: clip } } }))}
+      />
+      <CommentList clip={clips.find((c) => c.id === reading)} said={viewers.cards.get(reading)} onClose={() => setReading(null)} />
+
       {clips.length ? (
         <div className="grid gap-x-4 gap-y-8 grid-cols-[repeat(auto-fill,minmax(212px,1fr))]">
           {clips.map((clip) => (
@@ -260,6 +273,8 @@ function Results({ job, notes, change, active, onRetry, onBack }) {
               clip={clip}
               total={job.videos.length}
               active={active}
+              said={viewers.cards.get(clip.id)}
+              onSaid={() => setReading(clip.id)}
               lens={lensUrl(clip)}
               opened={notes.opened.includes(clip.id)}
               onLens={() => markOpened([clip.id])}
@@ -282,7 +297,7 @@ function Results({ job, notes, change, active, onRetry, onBack }) {
   );
 }
 
-function ClipCard({ clip, total, active, lens, opened, onLens, choice, onChoose, done, onDone, onJoin, onApart }) {
+function ClipCard({ clip, total, active, said, onSaid, lens, opened, onLens, choice, onChoose, done, onDone, onJoin, onApart }) {
   const [playing, setPlaying] = useState(false);
   const picture = clip.pictures[choice.picture] || clip.pictures[0];
   const video = useRef(null);
@@ -301,7 +316,10 @@ function ClipCard({ clip, total, active, lens, opened, onLens, choice, onChoose,
           />
         )}
         <span className="on-shot left-2 bottom-2">{clock(clip.start)}, {Math.max(1, Math.round(clip.end - clip.start))}s</span>
-        {clip.uses > 1 && <span className="on-shot left-2 top-2 !bg-mark text-ink">In {clip.uses} of {total} videos</span>}
+        <span className="absolute z-[1] left-2 top-2 grid justify-items-start gap-1">
+          {clip.uses > 1 && <span className="on-shot !static !bg-mark text-ink">In {clip.uses} of {total} videos</span>}
+          {said?.favourite && <span className="on-shot !static">Viewers&apos; favourite</span>}
+        </span>
         <button
           className={`absolute z-[1] right-2 top-2 grid place-items-center w-8 h-8 rounded-full ${done ? "bg-mark text-ink" : "bg-[rgb(18_18_20/0.74)] text-text hover:bg-black"}`}
           onClick={() => onDone(!done)} aria-pressed={done} aria-label={done ? "Not finished yet" : "Mark as finished"} title={done ? "Finished" : "Mark as finished"}
@@ -325,6 +343,7 @@ function ClipCard({ clip, total, active, lens, opened, onLens, choice, onChoose,
           ? <button className="btn btn-small btn-icon" aria-label="Take apart again" title="Not the same clip: take apart again" onClick={onApart}><Icon name="close" size={16} /></button>
           : onJoin && <button className="btn btn-small btn-icon" aria-label="Join with the clip before" title="Join with the clip before" onClick={onJoin}><Icon name="join" size={16} /></button>}
       </div>
+      {said && <Said said={said} onOpen={onSaid} />}
     </article>
   );
 }

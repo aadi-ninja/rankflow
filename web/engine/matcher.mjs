@@ -4,6 +4,7 @@
 // A square from the middle of one frame is laid over the other frame at many
 // places and sizes. If it fits well somewhere, both show the same picture.
 
+import { ownShots } from "./repeats.mjs";
 import { W, H } from "./splitter.mjs";
 
 const GRID = 12;
@@ -216,7 +217,7 @@ export const SAME_CLIP = 0.42;
 /** Up to four sharp moments of a clip, in seconds, spread over its camera shots. */
 export function clearPictures(frames, video, clip) {
   // One of each camera shot, the longest first. A clip with few shots gives more of its longest one.
-  const shots = [...clip.shots].sort((a, b) => b.end - b.start - (a.end - a.start)).slice(0, 4);
+  const shots = [...ownShots(clip)].sort((a, b) => b.end - b.start - (a.end - a.start)).slice(0, 4);
   const parts = shots.length > 2 ? shots : [...thirds(shots[0]), ...shots.slice(1)];
   return parts.map(({ start, end }) => {
     const from = Math.round(start * SECOND) + 1;

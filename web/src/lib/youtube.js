@@ -27,11 +27,11 @@ function count(points) {
 }
 
 /** Asks YouTube, and shows in the black window what was asked and what went wrong. */
-async function ask(path, params, apiKey, points = 1) {
+async function ask(path, params, apiKey, points = 1, quiet = false) {
   const what = path + (params.q ? ` "${params.q}"` : "");
   try {
     const answer = await request(path, params, apiKey, points);
-    tell("YouTube", `${what}: ${answer.items?.length ?? 0} found${typeof window === "undefined" ? "" : `, ${pointsUsed().toLocaleString("en-US")} of ${DAILY_POINTS.toLocaleString("en-US")} points used today`}`);
+    if (!quiet) tell("YouTube", `${what}: ${answer.items?.length ?? 0} found${typeof window === "undefined" ? "" : `, ${pointsUsed().toLocaleString("en-US")} of ${DAILY_POINTS.toLocaleString("en-US")} points used today`}`);
     return answer;
   } catch (err) {
     tell("YouTube", `${what}: ${err.message}`, "bad");
@@ -53,7 +53,7 @@ async function request(path, params, apiKey, points) {
     throw Object.assign(new Error("Today's free YouTube searches are used up. They come back at midnight in California, about 1:30 PM in India. Saved results still work."), { quota: true });
   }
   if (/key/i.test(reason) || /API key/i.test(body?.error?.message)) throw new Error("YouTube does not accept your key. Check it in Settings.");
-  throw Object.assign(new Error(body?.error?.message?.replace(/<[^>]*>/g, "") || `YouTube answered with error ${res.status}.`), { status: res.status });
+  throw Object.assign(new Error(body?.error?.message?.replace(/<[^>]*>/g, "") || `YouTube answered with error ${res.status}.`), { status: res.status, reason });
 }
 
 const chunks = (list, size = 50) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
@@ -73,6 +73,7 @@ export async function getVideos(ids, apiKey) {
     publishedAt: v.snippet.publishedAt,
     thumbnail: v.snippet.thumbnails?.high?.url || v.snippet.thumbnails?.medium?.url || "",
     views: Number(v.statistics?.viewCount || 0),
+    comments: v.statistics?.commentCount == null ? null : Number(v.statistics.commentCount), // null: turned off
     seconds: seconds(v.contentDetails?.duration),
     url: `https://www.youtube.com/shorts/${v.id}`,
   })).filter((v) => v.seconds <= 183); // Shorts are at most 3 minutes
@@ -139,4 +140,24 @@ export async function getUploads(channel, apiKey) {
     throw err;
   }
   return getVideos(ids, apiKey);
+}
+
+const asComment = ({ id, snippet: s }) => ({ id, text: s.textOriginal ?? s.textDisplay ?? "", likes: s.likeCount || 0 });
+
+/** 100 comments of a video with their first answers. "order" is "relevance" (most liked first) or "time". */
+export async function getComments(videoId, { order, pageToken }, apiKey) {
+  const page = await ask("commentThreads", { part: "snippet,replies", videoId, order, pageToken, maxResults: 100, textFormat: "plainText" }, apiKey, 1, true);
+  const threads = page.items || [];
+  return {
+    comments: threads.flatMap((t) => [asComment(t.snippet.topLevelComment), ...(t.replies?.comments || []).map(asComment)]),
+    // YouTube sends at most 5 answers along
+    longer: threads.filter((t) => t.snippet.totalReplyCount > (t.replies?.comments.length || 0)).map((t) => t.id),
+    next: page.nextPageToken,
+  };
+}
+
+/** All answers to one comment, 100 at a time. */
+export async function getAnswers(parentId, pageToken, apiKey) {
+  const page = await ask("comments", { part: "snippet", parentId, pageToken, maxResults: 100, textFormat: "plainText" }, apiKey, 1, true);
+  return { comments: (page.items || []).map(asComment), next: page.nextPageToken };
 }

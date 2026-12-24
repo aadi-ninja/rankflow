@@ -13,7 +13,7 @@ import { ytDlp } from "./ytdlp";
 
 const FOLDER = path.join(DATA, "finder");
 const KEEP_VIDEOS = 60;
-const VERSION = 4; // raise when the splitter changes, so saved results are made again
+const VERSION = 5; // raise when the splitter changes, so saved results are made again
 const SHARP = "bv*[vcodec^=avc1]/bv*/b"; // only the picture, 720 lines are enough to search with
 const TINY = ["133", "160", "134"]; // YouTube's 240, 144 and 360 lines
 const FAST_YOUTUBE = ["--extractor-args", "youtube:player_client=visionos"];
