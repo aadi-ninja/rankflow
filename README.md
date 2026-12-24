@@ -25,6 +25,7 @@ A team shares one library. In the Library, **Work together** starts a team and g
 - In the extension, everybody can start a topic or add to one of a friend.
 - Everybody deletes only what is theirs. The owner of the team can delete everything, remove people, and gets a new code when they do.
 - Leaving a team deletes nothing. Everybody keeps their own topics.
+- Something deleted by mistake? Settings, **Copy of your library**, brings it back for 30 days.
 
 ## Morning message
 
@@ -37,8 +38,8 @@ Turn it on under Settings. Windows then starts `scripts/morning.mjs` every day a
 
 ## Where things are kept
 
-- Topics and clips: in the Supabase database.
-- Channels, plan, searches, split videos and the morning message (with your YouTube key while it is on): in `web/data` on this PC. Up to 60 split videos are kept.
+- Topics and clips: in the Supabase database. Once a day RankFlow copies them to `web/data/backup` on this PC, because the free database has no copies of its own.
+- Channels, plan, searches, pictures, split videos and the morning message (with your YouTube key while it is on): in `web/data` on this PC. Up to 60 split videos are kept.
 - `tools/yt-dlp`: RankFlow's own video downloader, updated once a day when RankFlow starts.
 
 ## Instagram
@@ -57,6 +58,6 @@ extension                the Chrome extension
 database                 the Supabase database: run 1, 2 and 3 in this order for a new one
 ```
 
-The database files can be run again at any time. `2-team.sql` only adds things. `3-lock.sql` ends versions before 1.4, so everybody updates first.
+The database files can be run again at any time. `2-team.sql` only adds things. `3-lock.sql` ends versions before 1.4, so everybody updates first. Always run `2-team.sql` again right before it.
 
-`cd web && npm run dev` starts it with live changes.
+`cd web && npm run dev` starts it with live changes. `npm test` checks the parts that work without the internet, and that no other website can use the routes in `web/src/app/api`.
