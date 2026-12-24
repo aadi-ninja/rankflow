@@ -2,303 +2,70 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>RankFlow</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
-
-    body {
-      width: 320px;
-      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
-      background: #13131F;
-      color: #E4E4F0;
-    }
-
-    .header {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 16px;
-      border-bottom: 1px solid #3A3A52;
-      background: rgba(30, 30, 46, 0.8);
-      backdrop-filter: blur(20px);
-    }
-
-    .logo {
-      width: 32px;
-      height: 32px;
-      border-radius: 8px;
-      background: linear-gradient(135deg, #6C5CE7, #00CEC9);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      color: white;
-      font-weight: bold;
-      font-size: 16px;
-    }
-
-    .brand {
-      font-size: 16px;
-      font-weight: 700;
-      background: linear-gradient(135deg, #A29BFE, #00CEC9);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-    }
-
-    .content {
-      padding: 20px 16px;
-    }
-
-    .section-title {
-      font-size: 11px;
-      font-weight: 600;
-      color: #9999B3;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      margin-bottom: 10px;
-    }
-
-    .input {
-      width: 100%;
-      padding: 10px 14px;
-      background: #1E1E2E;
-      border: 1px solid #3A3A52;
-      border-radius: 10px;
-      color: #E4E4F0;
-      font-size: 14px;
-      outline: none;
-      transition: border-color 0.2s;
-    }
-
-    .input:focus {
-      border-color: #6C5CE7;
-      box-shadow: 0 0 0 3px rgba(108, 92, 231, 0.15);
-    }
-
-    .input::placeholder {
-      color: #9999B3;
-    }
-
-    .btn {
-      width: 100%;
-      padding: 10px;
-      border: none;
-      border-radius: 10px;
-      font-size: 14px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: all 0.2s;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
-    }
-
-    .btn:hover { transform: translateY(-1px); }
-    .btn:active { transform: translateY(0); }
-
-    .btn-primary {
-      background: linear-gradient(135deg, #6C5CE7, #4A3ABF);
-      color: white;
-    }
-    .btn-primary:hover {
-      box-shadow: 0 4px 15px rgba(108, 92, 231, 0.4);
-    }
-
-    .btn-danger {
-      background: linear-gradient(135deg, #FF6B6B, #EE5A24);
-      color: white;
-    }
-    .btn-danger:hover {
-      box-shadow: 0 4px 15px rgba(255, 107, 107, 0.4);
-    }
-
-    .btn:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-      transform: none;
-      box-shadow: none;
-    }
-
-    /* Active session card */
-    .session-card {
-      background: rgba(30, 30, 46, 0.7);
-      border: 1px solid rgba(108, 92, 231, 0.2);
-      border-radius: 12px;
-      padding: 14px;
-      margin-bottom: 14px;
-    }
-
-    .session-topic {
-      font-size: 15px;
-      font-weight: 600;
-      color: #00CEC9;
-      margin-bottom: 4px;
-    }
-
-    .session-meta {
-      font-size: 12px;
-      color: #9999B3;
-    }
-
-    .clip-count {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      margin-top: 10px;
-      padding: 8px 12px;
-      background: #1E1E2E;
-      border-radius: 8px;
-      font-size: 13px;
-    }
-
-    .clip-count-num {
-      font-weight: 700;
-      color: #A29BFE;
-      font-size: 18px;
-    }
-
-    .status-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: #55EFC4;
-      display: inline-block;
-      animation: pulse 2s ease-in-out infinite;
-    }
-
-    @keyframes pulse {
-      0%, 100% { opacity: 1; }
-      50% { opacity: 0.4; }
-    }
-
-    .error {
-      background: rgba(255, 107, 107, 0.1);
-      border: 1px solid #FF6B6B;
-      color: #FF6B6B;
-      padding: 10px;
-      border-radius: 10px;
-      font-size: 12px;
-      margin-top: 10px;
-    }
-
-    .recent-clips {
-      margin-top: 16px;
-      margin-bottom: 16px;
-      max-height: 180px;
-      overflow-y: auto;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-
-    .clip-item {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      background: #1E1E2E;
-      padding: 8px 12px;
-      border-radius: 8px;
-      border: 1px solid #3A3A52;
-      font-size: 12px;
-    }
-
-    .clip-title {
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      color: #E4E4F0;
-      flex-grow: 1;
-      margin-right: 10px;
-    }
-
-    .delete-clip-btn {
-      background: rgba(255, 107, 107, 0.1);
-      color: #FF6B6B;
-      border: 1px solid transparent;
-      border-radius: 4px;
-      width: 24px;
-      height: 24px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      cursor: pointer;
-      flex-shrink: 0;
-      transition: all 0.2s;
-    }
-    
-    .delete-clip-btn:hover {
-      background: #FF6B6B;
-      color: white;
-    }
-    
-    .delete-clip-btn:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
-
-    /* Custom Scrollbar */
-    ::-webkit-scrollbar { width: 4px; }
-    ::-webkit-scrollbar-track { background: transparent; }
-    ::-webkit-scrollbar-thumb { background: #3A3A52; border-radius: 4px; }
-    ::-webkit-scrollbar-thumb:hover { background: #6C5CE7; }
-
-    .spacer { height: 14px; }
+    [hidden] { display: none !important; }
+    body { width: 330px; padding: 18px; background: #0b0b0d; color: #fff; font: 14px/1.4 system-ui, sans-serif; }
+    header { display: flex; align-items: baseline; gap: 6px; margin-bottom: 18px; font-size: 17px; font-weight: 800; }
+    header b { color: #ffd91a; font-style: italic; font-weight: 900; font-size: 22px; line-height: 1; }
+    h1 { font-size: 18px; line-height: 1.25; margin-bottom: 4px; }
+    h2 { font-size: 13px; font-weight: 600; color: #c3c3ca; margin: 18px 0 8px; }
+    p, .quiet { color: #c3c3ca; font-size: 13px; }
+    form { display: flex; gap: 8px; }
+    input { flex: 1; min-width: 0; height: 42px; padding: 0 13px; border: 1px solid #ffffff29; border-radius: 12px; background: #ffffff0d; color: #fff; font: inherit; }
+    input::placeholder { color: #ffffff80; }
+    input:focus { outline: none; border-color: #ffd91a; }
+    button { height: 42px; padding: 0 16px; border: 0; border-radius: 12px; background: #ffffff24; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+    button:hover { background: #ffffff33; }
+    button:disabled { opacity: 0.55; cursor: default; }
+    :focus-visible { outline: 2px solid #ffd91a; outline-offset: 2px; }
+    .main { background: #ffd91a; color: #171500; font-weight: 700; }
+    .main:hover { background: #ffe34d; }
+    .wide { width: 100%; }
+    ul { list-style: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; max-height: 236px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #ffffff33 transparent; }
+    li button { width: 100%; height: auto; padding: 9px 12px; text-align: left; font-weight: 600; background: #ffffff0f; }
+    li button span, li > span:first-child { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    li button .quiet { font-weight: 400; }
+    .clip { display: flex; align-items: center; gap: 8px; padding-left: 12px; border-radius: 12px; background: #ffffff0f; font-size: 13px; min-height: 36px; }
+    .clip span { flex: 1; min-width: 0; }
+    .clip button { width: 36px; height: 36px; padding: 0; background: none; color: #ff9a89; }
+    .count { color: #ffd91a; font-weight: 700; }
+    #error { margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: #ff83702b; color: #ffc2b7; font-size: 13px; }
+    details { margin-top: 16px; color: #c3c3ca; font-size: 12px; }
+    summary { cursor: pointer; }
+    details form { margin-top: 8px; }
   </style>
 </head>
 <body>
-  <div class="header">
-    <div class="logo">R</div>
-    <span class="brand">RankFlow</span>
-  </div>
+  <header><b>1</b>RankFlow</header>
 
-  <div class="content">
-    <!-- No Session State -->
-    <div id="create-view">
-      <p class="section-title">Create a Session</p>
-      <input
-        type="text"
-        id="topic-input"
-        class="input"
-        placeholder="Topic name (e.g. Fastest Animals)"
-      />
-      <div class="spacer"></div>
-      <button id="create-btn" class="btn btn-primary">🎬 Create Session</button>
-    </div>
+  <section id="connect" hidden>
+    <h1>Connect once</h1>
+    <p>Open RankFlow and sign in. The save buttons connect by themselves.</p>
+    <button id="open-rankflow" class="main wide" style="margin-top: 14px">Open RankFlow</button>
+    <details>
+      <summary>Connect by hand</summary>
+      <form id="key-form"><input id="key" type="password" placeholder="Sync Key from Settings" aria-label="Sync Key" autocomplete="off"><button>Save</button></form>
+    </details>
+  </section>
 
-    <!-- Active Session State -->
-    <div id="active-view" style="display: none;">
-      <p class="section-title">
-        <span class="status-dot"></span>&nbsp; Active Session
-      </p>
-      <div class="session-card">
-        <div class="session-topic" id="session-topic"></div>
-        <div class="session-meta" id="session-date"></div>
-        <div class="clip-count">
-          <span class="clip-count-num" id="clip-count">0</span>
-          <span>clips saved</span>
-        </div>
-      </div>
-      
-      <div class="recent-clips" id="recent-clips-list">
-        <!-- Clips injected by JS -->
-      </div>
-      
-      <button id="end-btn" class="btn btn-danger">⏹ End Session</button>
-    </div>
+  <section id="choose" hidden>
+    <h1>What are you collecting?</h1>
+    <form id="new-form" style="margin-top: 12px"><input id="new-topic" placeholder="New topic" aria-label="New topic" maxlength="200" autocomplete="off"><button class="main">Start</button></form>
+    <h2 id="topics-title" hidden>Or add to one of these</h2>
+    <ul id="topics"></ul>
+  </section>
 
-    <div id="error-box" class="error" style="display: none;"></div>
-    
-    <!-- Settings section -->
-    <div style="margin-top: 16px; padding-top: 12px; border-top: 1px solid #3A3A52;">
-      <p style="font-size: 11px; color: #9999B3; margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.5px;">Account Sync</p>
-      <div style="display: flex; gap: 6px;">
-        <input type="password" id="sync-key" class="input" placeholder="Paste Sync Key here..." style="font-size: 11px; padding: 6px 10px;" />
-        <button id="save-sync-btn" class="btn btn-secondary" style="padding: 6px 10px; font-size: 11px; white-space: nowrap;">Save</button>
-      </div>
-    </div>
-  </div>
+  <section id="collecting" hidden>
+    <p>You are collecting for</p>
+    <h1 id="topic"></h1>
+    <p><span class="count" id="count">0</span> clips so far. Press Save Clip on any video.</p>
+    <ul id="recent" style="margin: 14px 0"></ul>
+    <button id="done" class="wide">Done</button>
+  </section>
 
+  <div id="error" role="alert" hidden></div>
   <script src="popup.js"></script>
 </body>
 </html>

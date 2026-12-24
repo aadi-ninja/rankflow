@@ -11,11 +11,20 @@ New here? Read [README_FIRST.txt](README_FIRST.txt).
 | **Today** | Five topics to make today, and which watched channels have a hit |
 | **Discover** | New channels with big views, the fastest videos, hot topics, top channels |
 | **Clip Finder** | Paste ranking videos. It cuts them into clips, joins the ones that repeat, and opens each in Google Lens. Click a video to watch it with every cut marked |
-| **Library** | Clips saved with the extension, one by one or all of a topic in order. Delete clips and topics you don't need |
+| **Library** | All topics and clips of you and your team, with the name of who found each. Download a clip, or a whole topic in order |
 | **Channels** | Your channels with advice made from your own numbers (make again, stop, how long), your rivals and what works for them |
 | **Plan** | Which topic goes on which channel and when, with a warning for repeats |
 
 Click any topic to see who made it, whether you made it before, and to copy a title request for Claude.
+
+## Working together
+
+A team shares one library. In the Library, **Work together** starts a team and gives you a message for your friends: the download, the steps, and the team code. After that:
+
+- Everybody sees and downloads all topics and clips of the team. Each one shows who found it, and new ones appear by themselves.
+- In the extension, everybody can start a topic or add to one of a friend.
+- Everybody deletes only what is theirs. The owner of the team can delete everything, remove people, and gets a new code when they do.
+- Leaving a team deletes nothing. Everybody keeps their own topics.
 
 ## Morning message
 
@@ -45,9 +54,9 @@ scripts/rankflow.mjs     what both of them do
 web/src                  the website (Next.js)
 web/engine               splitting and comparing videos, in the background
 extension                the Chrome extension
-supabase-schema.sql      a new database
-supabase-lock.sql        closes the database, so users only reach their own things
-supabase-unlock.sql      undoes that
+database                 the Supabase database: run 1, 2 and 3 in this order for a new one
 ```
+
+The database files can be run again at any time. `2-team.sql` only adds things. `3-lock.sql` ends versions before 1.4, so everybody updates first.
 
 `cd web && npm run dev` starts it with live changes.

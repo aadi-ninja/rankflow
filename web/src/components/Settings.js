@@ -4,31 +4,14 @@ import { useEffect, useState } from "react";
 import { Icon, PageHead, Spinner, timeAgo, useToast } from "@/components/ui";
 import { setApiKey } from "@/lib/apiKey";
 import { useApp } from "@/lib/app";
+import { useExtension } from "@/lib/extension";
 import { supabase } from "@/lib/supabase";
 import { DAILY_POINTS, pointsUsed } from "@/lib/youtube";
 
 export default function Settings({ active }) {
   const { user, apiKey } = useApp();
   const toast = useToast();
-  const [sync, setSync] = useState(null); // { key, linked }
   const used = active ? pointsUsed() : 0;
-
-  useEffect(() => {
-    if (!supabase || !active) return;
-    let gone = false;
-    (async () => {
-      const mine = () => supabase.from("settings").select("*").eq("id", user.id).maybeSingle();
-      let { data, error } = await mine();
-      if (!data && !error) {
-        // First visit: this row holds the keys of this user
-        await supabase.from("settings").insert({ id: user.id, user_id: user.id });
-        ({ data } = await mine());
-      }
-      // After supabase-lock.sql the extension has a secret key of its own
-      if (!gone) setSync({ key: data?.extension_key || user.id, linked: !!data?.extension_synced });
-    })();
-    return () => { gone = true; };
-  }, [user, active]);
 
   async function saveYouTube(key) {
     const { error } = await supabase.from("settings").upsert({ id: user.id, user_id: user.id, youtube_api_key: key, updated_at: new Date().toISOString() });
@@ -55,15 +38,7 @@ export default function Settings({ active }) {
 
         <Morning apiKey={apiKey} active={active} />
 
-        <section className="panel p-6">
-          <h2 className="heading">Chrome extension</h2>
-          <p className="text-muted mt-1 mb-4">Paste this Sync Key into the RankFlow extension. Keep it to yourself: it opens your topics.</p>
-          <div className="flex gap-2">
-            <input className="field font-mono !text-[13px]" readOnly aria-label="Sync Key" value={sync?.key || ""} onFocus={(e) => e.target.select()} />
-            <button className="btn" disabled={!sync} onClick={() => navigator.clipboard.writeText(sync.key).then(() => toast("Sync Key copied."))}><Icon name="copy" />Copy</button>
-          </div>
-          {sync?.linked && <p className="small text-good mt-2">The extension is connected.</p>}
-        </section>
+        <Extension />
       </div>
     </>
   );
@@ -139,6 +114,29 @@ function Morning({ apiKey, active }) {
           </div>
         </>
       )}
+    </section>
+  );
+}
+
+/** The save buttons. They connect by themselves, the key is only for when that fails. */
+function Extension() {
+  const { state, key, newest, folder, error } = useExtension();
+  const toast = useToast();
+  return (
+    <section className="panel p-6">
+      <h2 className="heading">Save buttons in Chrome</h2>
+      <p className={`mt-1 ${state === "connected" ? "text-good" : "text-muted"}`}>
+        {{ connected: `Connected, version ${newest}.`, updating: "Being updated.", old: "There is a new version. The Library page shows what to do.", missing: "Not connected yet. The Library page shows what to do." }[state] || "Looking for the extension."}
+      </p>
+      {error && <p className="small text-bad mt-2">{error}</p>}
+      <details className="mt-4 small text-muted">
+        <summary className="w-max hover:text-text">Connect by hand</summary>
+        <p className="mt-3">The extension is in {folder}. Paste this Sync Key into it. Keep the key to yourself.</p>
+        <div className="flex gap-2 mt-3">
+          <input className="field font-mono !text-[13px]" type="password" readOnly aria-label="Sync Key" value={key || ""} />
+          <button className="btn" disabled={!key} onClick={() => navigator.clipboard.writeText(key).then(() => toast("Sync Key copied."))}><Icon name="copy" />Copy</button>
+        </div>
+      </details>
     </section>
   );
 }

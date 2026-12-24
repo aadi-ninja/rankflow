@@ -1,234 +1,146 @@
-// ==========================
-// Supabase Config for Extension
-// ==========================
-// Replace these with your actual Supabase project values.
-// The extension uses the REST API directly (no npm dependency needed).
+// The part of the extension that talks to RankFlow's database.
+// It has no login: every call carries the key of the user, and the database only
+// does what its functions (database/2-team.sql) allow for that key.
 
+importScripts("before-team.js");
+
+// The address and the public key of the Supabase project. Both are meant to be public.
 const SUPABASE_URL = "https://lphcllxmzvyklvulcswc.supabase.co";
 const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxwaGNsbHhtenZ5a2x2dWxjc3djIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzMxMTEwMTAsImV4cCI6MjA4ODY4NzAxMH0.xwgjb5bgrNKQzbKRDI-hQua0Ro-QXr1NUoDoDynCCJk";
+const RANKFLOW = "http://localhost:3000/*";
 
-/**
- * Makes a request to the Supabase REST API.
- */
-async function supabaseRequest(table, { method = "GET", body, filters = "", select = "*" } = {}) {
-  const url = `${SUPABASE_URL}/rest/v1/${table}?select=${select}${filters}`;
-  const headers = {
-    apikey: SUPABASE_ANON_KEY,
-    Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
-    "Content-Type": "application/json",
-    Prefer: method === "POST" ? "return=representation" : "return=minimal",
-  };
+const VERSION = chrome.runtime.getManifest().version;
+const read = async (name) => (await chrome.storage.local.get(name))[name];
 
-  const res = await fetch(url, {
+async function ask(path, method = "GET", body) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
     method,
-    headers,
-    body: body ? JSON.stringify(body) : undefined,
-  });
-
-  if (!res.ok) {
-    const text = await res.text();
-    if (text.includes("clips_platform_check")) {
-      throw new Error("Database update needed (supabase-migration-platforms.sql)");
-    }
-    throw new Error(`Supabase ${method} ${table} failed: ${text}`);
-  }
-
-  if (method === "GET" || method === "POST") {
-    return res.json();
-  }
-}
-
-/**
- * After supabase-lock.sql the tables are closed for the extension, and it calls
- * these functions with its secret Sync Key. Before that they do not exist
- * (PGRST202), and "openWay" does the same thing with the open tables.
- */
-async function call(name, args, openWay) {
-  const { syncKey } = await chrome.storage.local.get("syncKey");
-  if (!syncKey) throw new Error("Please add your Sync Key in the extension settings.");
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${name}`, {
-    method: "POST",
-    headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ p_key: syncKey, ...args }),
-  });
+    headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}`, "Content-Type": "application/json", Prefer: "return=representation" },
+    body: body && JSON.stringify(body),
+  }).catch(() => { throw new Error("No internet connection"); });
   if (res.ok) return res.json();
   const problem = await res.json().catch(() => ({}));
-  if (problem.code === "PGRST202") return openWay(syncKey);
-  if (problem.code === "22P02") throw new Error("This Sync Key is not right. Copy it again from Settings in RankFlow.");
-  throw new Error(problem.message || `RankFlow's database did not answer (${res.status}).`);
+  const message = problem.code === "22P02" ? "This Sync Key is not right" : problem.message || `The database did not answer (${res.status})`;
+  throw Object.assign(new Error(message), { code: problem.code });
 }
 
-// ==========================
-// Session Management
-// ==========================
-
-// Listen for messages from popup and content scripts
-chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (msg.type === "CREATE_SESSION") {
-    createSession(msg.topicName).then(sendResponse).catch((e) =>
-      sendResponse({ error: e.message })
-    );
-    return true; // async
+async function call(name, args = {}) {
+  const key = await read("syncKey");
+  if (!key) throw new Error("Open RankFlow once to connect");
+  try {
+    return await ask(`rpc/${name}`, "POST", { p_key: key, ...args });
+  } catch (err) {
+    if (err.code !== "PGRST202") throw err; // this one means that the function is not there
+    return TABLES[name](key, args);
   }
+}
 
-  if (msg.type === "END_SESSION") {
-    endSession().then(sendResponse).catch((e) =>
-      sendResponse({ error: e.message })
-    );
-    return true;
-  }
+// ── Topics and clips ──
 
-  if (msg.type === "GET_SESSION") {
-    getActiveSession().then(sendResponse).catch((e) =>
-      sendResponse({ error: e.message })
-    );
-    return true;
-  }
+async function openTopic({ id, topic_name, created_at }) {
+  const activeSession = { id, topic_name, created_at };
+  await chrome.storage.local.set({ activeSession, clipCount: 0 });
+  tellPages({ type: "SESSION_STARTED", session: activeSession });
+  return activeSession;
+}
 
-  if (msg.type === "SAVE_CLIP") {
-    saveClip(msg.clip).then(sendResponse).catch((e) =>
-      sendResponse({ error: e.message })
-    );
-    return true;
-  }
+async function closeTopic() {
+  await chrome.storage.local.remove("activeSession");
+  tellPages({ type: "SESSION_ENDED" });
+}
 
-  if (msg.type === "DELETE_CLIP") {
-    deleteClip(msg.clipId).then(sendResponse).catch((e) =>
-      sendResponse({ error: e.message })
-    );
-    return true;
+/** The clips are kept in the database, so a picture inside a clip has to be small. */
+async function small(picture) {
+  if (!picture?.startsWith("data:")) return picture || null;
+  try {
+    const image = await createImageBitmap(await (await fetch(picture)).blob());
+    const size = Math.min(1, 360 / image.width);
+    const canvas = new OffscreenCanvas(Math.round(image.width * size), Math.round(image.height * size));
+    canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+    const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.72 });
+    const made = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+    return made.length < picture.length ? made : picture;
+  } catch {
+    return picture;
   }
+}
 
-  if (msg.type === "GET_RECENT_CLIPS") {
-    getRecentClips().then(sendResponse).catch((e) =>
-      sendResponse({ error: e.message })
-    );
-    return true;
-  }
+async function activeId() {
+  const topic = await read("activeSession");
+  if (!topic) throw new Error("Pick a topic first");
+  return topic.id;
+}
 
-  if (msg.type === "LINK_ACCOUNT") {
-    linkAccount(msg.syncKey).then(sendResponse).catch((e) =>
-      sendResponse({ error: e.message })
-    );
-    return true;
+// ── RankFlow's own page (content-rankflow.js) ──
+
+/** The page gives the key of whoever is signed in, and says which version is the newest. */
+async function meetPage({ key, account, newest }) {
+  if (newest && isNewer(newest, VERSION) && (await read("triedUpdate")) !== newest) {
+    // The files in the folder are newer than this. Starting again reads them.
+    await chrome.storage.local.set({ triedUpdate: newest });
+    setTimeout(() => chrome.runtime.reload(), 300);
+    return { updating: true };
   }
+  if (!key) return {};
+  const [oldKey, oldAccount] = [await read("syncKey"), await read("account")];
+  if (oldKey !== key || oldAccount !== account) {
+    await chrome.storage.local.set({ syncKey: key, account });
+    if (oldAccount && oldAccount !== account) await closeTopic(); // somebody else signed in
+  }
+  await call("ext_link");
+  return { linked: true };
+}
+
+function isNewer(a, b) {
+  const [x, y] = [a, b].map((v) => v.split(".").map(Number));
+  const i = x.findIndex((n, at) => n !== (y[at] || 0));
+  return i >= 0 && x[i] > (y[i] || 0);
+}
+
+// Scripts only start on pages that open after them, so an open RankFlow loads again
+chrome.runtime.onInstalled.addListener(async () => {
+  for (const tab of await chrome.tabs.query({ url: RANKFLOW })) chrome.tabs.reload(tab.id);
 });
 
-async function linkAccount(syncKey) {
-  // Marks the extension as connected. The popup has just stored the key.
-  await call("ext_link", {}, () => supabaseRequest("settings", {
-    method: "PATCH",
-    filters: `&id=eq.${encodeURIComponent(syncKey)}`,
-    body: { extension_synced: true },
-  }));
-  return { success: true };
-}
+// ── Messages from the popup and the pages ──
 
-async function createSession(topicName) {
-  const data = await call("ext_start_session", { p_topic: topicName }, (syncKey) => supabaseRequest("sessions", {
-    method: "POST",
-    body: {
-      topic_name: topicName,
-      user_id: syncKey,
-      status: "active",
-      created_at: new Date().toISOString(),
-    },
-  }));
+const ANSWERS = {
+  PAGE: meetPage,
+  LINK_ACCOUNT: () => call("ext_link"),
+  GET_SESSION: async () => (await read("activeSession")) || null,
+  GET_TOPICS: () => call("ext_topics"),
+  CREATE_SESSION: async ({ topicName }) => openTopic((await call("ext_start_session", { p_topic: topicName }))[0]),
+  OPEN_TOPIC: ({ topic }) => openTopic(topic),
+  END_SESSION: async () => {
+    // A topic of somebody else stays as it is, only this browser stops adding to it
+    await call("ext_end_session", { p_session: await activeId() }).catch(() => {});
+    await closeTopic();
+    return { success: true };
+  },
+  SAVE_CLIP: async ({ clip }) => (await call("ext_save_clip", {
+    p_session: await activeId(), p_url: clip.url, p_title: clip.title, p_platform: clip.platform,
+    p_thumbnail: await small(clip.thumbnailUrl), p_views: Math.round(clip.viewCount || 0),
+  }))[0],
+  DELETE_CLIP: async ({ clipId }) => {
+    if (!(await call("ext_delete_clip", { p_clip: clipId }))) throw new Error("This clip is already gone");
+    return { success: true };
+  },
+  GET_RECENT_CLIPS: async () => call("ext_recent_clips", { p_session: await activeId() }),
+};
 
-  const session = data[0];
-  await chrome.storage.local.set({
-    activeSession: {
-      id: session.id,
-      topic_name: session.topic_name,
-      created_at: session.created_at,
-    },
-  });
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!Object.hasOwn(ANSWERS, msg.type)) return false;
+  ANSWERS[msg.type](msg).then(sendResponse, (err) => sendResponse({ error: err.message }));
+  return true; // the answer comes later
+});
 
-  // Notify all content scripts that a session is now active
-  notifyContentScripts({ type: "SESSION_STARTED", session });
-  return session;
-}
-
-async function endSession() {
-  const { activeSession } = await chrome.storage.local.get("activeSession");
-  if (!activeSession) return { error: "No active session" };
-
-  await call("ext_end_session", { p_session: activeSession.id }, () => supabaseRequest("sessions", {
-    method: "PATCH",
-    filters: `&id=eq.${activeSession.id}`,
-    body: { status: "ended" },
-  }));
-
-  await chrome.storage.local.remove("activeSession");
-  notifyContentScripts({ type: "SESSION_ENDED" });
-  return { success: true };
-}
-
-async function getActiveSession() {
-  const { activeSession } = await chrome.storage.local.get("activeSession");
-  return activeSession || null;
-}
-
-async function saveClip(clip) {
-  const { activeSession } = await chrome.storage.local.get("activeSession");
-  if (!activeSession) throw new Error("No active session");
-
-  const views = Math.min(clip.viewCount || 0, 2147483647); // largest number the column holds
-  const data = await call("ext_save_clip", {
-    p_session: activeSession.id, p_url: clip.url, p_title: clip.title, p_platform: clip.platform,
-    p_thumbnail: clip.thumbnailUrl || null, p_views: Math.round(views),
-  }, () => supabaseRequest("clips", {
-    method: "POST",
-    body: {
-      session_id: activeSession.id,
-      video_url: clip.url,
-      thumbnail_url: clip.thumbnailUrl || null,
-      title: clip.title,
-      platform: clip.platform,
-      view_count: views,
-      created_at: new Date().toISOString(),
-    },
-  }));
-
-  return data[0];
-}
-
-async function deleteClip(clipId) {
-  const { activeSession } = await chrome.storage.local.get("activeSession");
-  if (!activeSession) throw new Error("No active session");
-
-  await call("ext_delete_clip", { p_clip: clipId }, () => supabaseRequest("clips", {
-    method: "DELETE",
-    filters: `&id=eq.${clipId}`
-  }));
-
-  return { success: true };
-}
-
-async function getRecentClips() {
-  const { activeSession } = await chrome.storage.local.get("activeSession");
-  if (!activeSession) return [];
-
-  const data = await call("ext_recent_clips", { p_session: activeSession.id }, () => supabaseRequest("clips", {
-    filters: `&session_id=eq.${activeSession.id}&order=created_at.desc&limit=5`
-  }));
-
-  return data || [];
-}
-
-function notifyContentScripts(message) {
-  chrome.tabs.query({}, (tabs) => {
-    for (const tab of tabs) {
-      if (
-        tab.url &&
-        (tab.url.includes("tiktok.com") ||
-          tab.url.includes("youtube.com") ||
-          tab.url.includes("instagram.com") ||
-          tab.url.includes("reddit.com") ||
-          tab.url.includes("facebook.com"))
-      ) {
-        chrome.tabs.sendMessage(tab.id, message).catch(() => { });
-      }
-    }
-  });
+async function tellPages(message) {
+  for (const tab of await chrome.tabs.query({ url: ["tiktok", "youtube", "instagram", "reddit", "facebook"].map((site) => `https://*.${site}.com/*`) })) {
+    chrome.tabs.sendMessage(tab.id, message).catch(() => {});
+  }
 }

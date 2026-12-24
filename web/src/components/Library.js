@@ -1,221 +1,190 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { Confirm, Empty, Icon, LoadingShots, PageHead, Glow, Picture, Spinner, formatNumber, plural, timeAgo, useToast } from "@/components/ui";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import TeamSheet, { Face, Finders, firstName } from "@/components/Team";
+import TopicPage, { ClipPicture } from "@/components/TopicPage";
+import { Empty, Icon, PageHead, Spinner, plural, timeAgo, useToast } from "@/components/ui";
+import Welcome from "@/components/Welcome";
 import { useApp } from "@/lib/app";
-import { prepareDownload, saveDownload } from "@/lib/downloads";
-import { deleteClips, deleteTopic, loadClips, loadSessions, useLibrary } from "@/lib/library";
-
-const SAVE_GAP_MS = 400; // pause between two files, so the browser does not block them
-const COUNTED = { Instagram: "likes", Reddit: "upvotes" };
+import { addTopic, loadLibrary, useLibrary, wantClips } from "@/lib/library";
+import { useDownloads } from "@/lib/useDownloads";
 
 // Every typed word has to appear in the topic name, in any order
-const matches = (session, query) => query.toLowerCase().split(/\s+/).filter(Boolean).every((word) => (session.topic_name || "").toLowerCase().includes(word));
+const matches = (topic, query) => query.toLowerCase().split(/\s+/).filter(Boolean).every((word) => (topic.topic_name || "").toLowerCase().includes(word));
 
-const fileName = (topic, index) => `clip_${String(index + 1).padStart(2, "0")}_${(topic || "clip").toLowerCase().replace(/[^a-z0-9\s]/g, "").trim().replace(/\s+/g, "_").slice(0, 40) || "clip"}.mp4`;
+// ── What is new ── Clips of others that came since this topic was opened last
+const SEEN = "rf_seen";
+function readSeen() {
+  try {
+    const seen = JSON.parse(localStorage.getItem(SEEN));
+    if (seen) return seen;
+    const first = { from: new Date().toISOString() }; // everything from before the first visit is old
+    localStorage.setItem(SEEN, JSON.stringify(first));
+    return first;
+  } catch {
+    return { from: new Date().toISOString() };
+  }
+}
 
-// These sites often refuse to show their pictures on other websites
-const needsHelp = (url) => /tiktokcdn|cdninstagram|fbcdn\.net|redd\.it|redditmedia\.com/.test(url);
-const pictureOf = (clip) => {
-  const url = clip.thumbnail_url;
-  if (!url || url.startsWith("data:")) return url;
-  return needsHelp(url) || /tiktok|instagram/i.test(clip.platform) ? `/api/thumbnail?url=${encodeURIComponent(url)}` : url;
-};
-
-const BUSY = { waiting: () => "Waiting", ready: () => "Ready", running: (s) => (s.percent == null ? "Finding video" : s.percent < 100 ? `${s.percent}%` : "Finishing") };
+const topicInAddress = () => location.hash.match(/^#library\/(.+)$/)?.[1] || null;
 
 export default function Library({ active }) {
   const { user } = useApp();
   const toast = useToast();
-  const { sessions, clips, error } = useLibrary(user);
+  const { topics, clips, team, teams, loading, error } = useLibrary(user, active);
+  const downloads = useDownloads(toast);
   const [query, setQuery] = useState("");
-  const [chosen, setChosen] = useState(null);
-  const [status, setStatus] = useState({}); // clip id -> { state, percent, message }
-  const [all, setAll] = useState(null); // { id, done, total } while a whole topic downloads
-  const [picking, setPicking] = useState(null); // { topic, ids } while clips are selected
-  const [ask, setAsk] = useState(null);
-  const wasActive = useRef(true);
+  const [person, setPerson] = useState(null);
+  const [opened, setOpened] = useState(topicInAddress);
+  const [showTeam, setShowTeam] = useState(false);
+  const [seen, setSeen] = useState(readSeen);
+  const place = useRef(0); // how far the list was scrolled
 
-  const shown = (sessions || []).filter((s) => matches(s, query));
-  const session = shown.find((s) => s.id === chosen) || shown[0] || null;
-  const list = session ? clips[session.id] : null;
-  const picked = picking && picking.topic === session?.id ? picking.ids : null;
+  const people = useMemo(() => new Map((team?.members || []).map((m) => [m.id, m])), [team]);
+  const topic = topics?.find((t) => t.id === opened) || null;
+  const chosen = people.has(person) ? person : null;
+  const shown = (topics || []).filter((t) => matches(t, query) && (!chosen || t.user_id === chosen || t.clips.some((c) => c.user_id === chosen)));
 
-  // Clips saved with the extension show up when coming back to this page
+  // The back button of the browser leaves a topic
   useEffect(() => {
-    const look = () => { if (document.visibilityState === "visible" && active) loadSessions(); };
-    if (active && !wasActive.current) look();
-    wasActive.current = active;
-    document.addEventListener("visibilitychange", look);
-    return () => document.removeEventListener("visibilitychange", look);
-  }, [active]);
+    const move = () => { if (location.hash.startsWith("#library")) setOpened(topicInAddress()); };
+    window.addEventListener("popstate", move);
+    return () => window.removeEventListener("popstate", move);
+  }, []);
 
-  const count = session?.clips?.[0]?.count;
+  const last = topic?.last;
   useEffect(() => {
-    if (session?.id) loadClips(session.id, clips[session.id] && clips[session.id].length !== count);
-    // Only when another topic is opened, or its number of clips changed
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session?.id, count]);
+    if (!opened || !last) return;
+    wantClips(opened);
+    queueMicrotask(() => setSeen((now) => {
+      const next = { ...now, [opened]: new Date().toISOString() };
+      try { localStorage.setItem(SEEN, JSON.stringify(next)); } catch { /* only the mark comes back */ }
+      return next;
+    }));
+  }, [opened, last]);
 
-  // "turn" is a promise to wait for between downloading and saving the file
-  async function download(topic, clip, index, turn) {
-    const say = (s) => setStatus((now) => ({ ...now, [clip.id]: s }));
-    say({ state: "waiting" });
-    try {
-      const id = await prepareDownload(clip.video_url, say);
-      say({ state: "ready" });
-      await turn;
-      await saveDownload(id, fileName(topic.topic_name, index));
-      say({ state: "done" });
-      return true;
-    } catch (err) {
-      say({ state: "failed", message: err.message });
-      return false;
-    }
+  function open(id) {
+    place.current = window.scrollY;
+    history.pushState(null, "", `#library/${id}`);
+    setOpened(id);
+    window.scrollTo(0, 0);
   }
 
-  // All clips start now. Each file is saved after the one before it, so they
-  // arrive in order. A failed clip does not hold up the rest.
-  async function downloadAll(topic, items) {
-    setAll({ id: topic.id, done: 0, total: items.length });
-    let saved = 0;
-    let turn = Promise.resolve();
-    items.forEach((clip, i) => {
-      const before = turn;
-      const work = download(topic, clip, i, before);
-      turn = before.then(async () => {
-        const ok = await work;
-        if (ok) saved++;
-        setAll((now) => ({ ...now, done: i + 1 }));
-        if (ok) await new Promise((r) => setTimeout(r, SAVE_GAP_MS));
-      });
-    });
-    await turn;
-    setAll(null);
-    const failed = items.length - saved;
-    toast(failed ? `${saved} clips downloaded, ${failed} failed. The reason is under each one.` : `All ${saved} clips downloaded.`, failed > 0);
+  function close() {
+    history.pushState(null, "", "#library");
+    setOpened(null);
+    requestAnimationFrame(() => window.scrollTo(0, place.current));
   }
 
-  const pick = (id) => setPicking({ topic: session.id, ids: picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id] });
-
-  const remove = (work, message) => async () => {
-    try {
-      await work();
-      setPicking(null);
-      toast(message);
-    } catch (err) {
-      toast(err.message, true);
-    }
-  };
-
-  function askClips(ids) {
-    const what = ids.length === 1 ? "this clip" : `these ${ids.length} clips`;
-    setAsk({
-      title: `Delete ${what}?`, action: "Delete",
-      text: `${ids.length === 1 ? `"${list.find((c) => c.id === ids[0])?.title || "Untitled"}" leaves` : "They leave"} your library for good. Files you already downloaded stay on your PC.`,
-      onYes: remove(() => deleteClips(session.id, ids), `${plural(ids.length, "clip")} deleted.`),
-    });
-  }
-
-  function askTopic(topic) {
-    const place = shown.indexOf(topic);
-    const next = shown[place + 1] || shown[place - 1];
-    setAsk({
-      title: `Delete "${topic.topic_name}"?`, action: "Delete topic",
-      text: `The topic and its ${plural(topic.clips?.[0]?.count ?? 0, "clip")} leave your library for good. Files you already downloaded stay on your PC.${topic.status === "active" ? " This topic is still open: if you are saving clips to it now, end it in the extension first." : ""}`,
-      onYes: remove(async () => { await deleteTopic(topic.id); setChosen(next?.id || null); }, "Topic deleted."),
-    });
-  }
-
-  if (sessions?.length === 0) {
-    return (
-      <>
-        <PageHead title="Library" />
-        <Empty title="No topics yet" text="Start a topic in the RankFlow extension, then press Save Clip on any video. It shows up here." />
-      </>
-    );
-  }
+  const newIn = (t) => t.clips.filter((c) => c.user_id !== user.id && c.created_at > (seen[t.id] || seen.from)).length;
 
   return (
     <>
-      <PageHead title="Library"><button className="btn" onClick={() => loadSessions()}><Icon name="refresh" />Refresh</button></PageHead>
-      {error && <p className="note note-bad mb-5">{error}</p>}
-      <div className="grid lg:grid-cols-[272px_minmax(0,1fr)] gap-8 items-start">
-        <div className="lg:sticky lg:top-8">
-          <input className="field" type="search" placeholder="Search topics" aria-label="Search topics" value={query} onChange={(e) => { setQuery(e.target.value); setChosen(null); }} />
-          <ul className="mt-3 max-h-[38vh] lg:max-h-[calc(100dvh-190px)] overflow-y-auto grid gap-0.5">
-            {!sessions && Array.from({ length: 7 }, (_, i) => <li key={i} className="loading rounded-[14px] h-14" />)}
-            {shown.map((s) => (
-              <li key={s.id}>
-                <button onClick={() => setChosen(s.id)} onMouseEnter={() => loadClips(s.id)} aria-current={s.id === session?.id ? "true" : undefined}
-                  className={`w-full text-left px-3.5 py-2.5 rounded-[14px] ${s.id === session?.id ? "nav-on" : "hover:bg-panel"}`}>
-                  <span className="block font-semibold truncate">{s.topic_name}</span>
-                  <span className="small text-muted num">{plural(s.clips?.[0]?.count ?? 0, "clip")}, {timeAgo(s.created_at)}{s.status === "active" ? <span className="text-mark">, open now</span> : ""}</span>
-                </button>
-              </li>
+      {/* Shows that something is loading, without moving the page */}
+      <div className={`load-line ${loading ? "" : "opacity-0"}`} role={loading ? "progressbar" : undefined} aria-label="Loading the library" />
+      <Welcome team={team} teams={teams} loaded={!!topics} />
+      {error && <p className="note note-bad mb-5 flex items-center justify-between gap-4">{error}<button className="btn btn-small" onClick={loadLibrary}>Try again</button></p>}
+
+      {topic ? <TopicPage key={topic.id} topic={topic} clips={clips[topic.id]} people={people} downloads={downloads} onBack={close} /> : (
+        <>
+          <PageHead title="Library">
+            <input className="field !w-56" type="search" placeholder="Search topics" aria-label="Search topics" value={query} onChange={(e) => setQuery(e.target.value)} />
+            {teams && <button className="btn" onClick={() => setShowTeam(true)}><Icon name="channels" />{team ? "Team" : "Work together"}</button>}
+          </PageHead>
+
+          {people.size > 1 && (
+            <div className="choices mb-6" role="group" aria-label="Whose clips">
+              <button aria-pressed={!chosen} onClick={() => setPerson(null)}>Everyone</button>
+              {[...people.values()].map((m) => (
+                <button key={m.id} className="inline-flex items-center gap-2" aria-pressed={chosen === m.id} onClick={() => setPerson(m.id)}><Face person={m} size={20} />{m.id === user.id ? "You" : firstName(m)}</button>
+              ))}
+            </div>
+          )}
+
+          <ul className="grid-topics">
+            {topics && !query && <li><NewTopic team={people.size > 1} /></li>}
+            {!topics && !error && Array.from({ length: 8 }, (_, i) => <li key={i} className="loading rounded-[22px] h-[262px]" aria-hidden="true" />)}
+            {shown.map((t) => (
+              <TopicCard key={t.id} topic={t} clips={clips[t.id]} people={people} userId={user.id} fresh={newIn(t)} progress={downloads.progressOf(t.id)} onOpen={() => open(t.id)} onDownload={() => downloads.downloadMany(t, clips[t.id])} />
             ))}
           </ul>
-        </div>
-
-        {session ? (
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
-              <h2 className="heading !text-[23px]">{session.topic_name}</h2>
-              {picked ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <button className="btn btn-plain" onClick={() => setPicking(null)}>Cancel</button>
-                  <button className="btn" onClick={() => setPicking({ topic: session.id, ids: picked.length === list.length ? [] : list.map((c) => c.id) })}>{picked.length === list.length ? "Select none" : "Select all"}</button>
-                  <button className="btn btn-bad" disabled={!picked.length} onClick={() => askClips(picked)}><Icon name="trash" />Delete{picked.length ? ` ${picked.length}` : ""}</button>
-                </div>
-              ) : (
-                <div className="flex flex-wrap items-center gap-2">
-                  <button className="btn" disabled={!!all} onClick={() => askTopic(session)}><Icon name="trash" />Delete topic</button>
-                  <button className="btn" disabled={!!all || !list?.length} onClick={() => setPicking({ topic: session.id, ids: [] })}><Icon name="check" />Select clips</button>
-                  <button className="btn btn-main" disabled={!!all || !list?.length} onClick={() => downloadAll(session, list)}>
-                    {all?.id === session.id ? <><Spinner />{all.done} of {all.total}</> : <><Icon name="down" />Download all{list?.length ? ` ${list.length}` : ""}</>}
-                  </button>
-                </div>
-              )}
-            </div>
-            {!list ? <LoadingShots count={6} /> : !list.length ? <Empty title="No clips in this topic" text="Save some with the extension while this topic is open." /> : (
-              <ol className="grid-shots">
-                {list.map((clip, i) => {
-                  const s = status[clip.id];
-                  const busy = BUSY[s?.state];
-                  return (
-                    <li key={clip.id} className="min-w-0">
-                      <div className="relative">
-                      <Glow src={pictureOf(clip)} />
-                      <a className="shot" href={clip.video_url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${clip.title || "clip"}`}>
-                        <Picture src={pictureOf(clip)} large />
-                        <span className="rank absolute right-3 bottom-3 text-[52px] text-white [text-shadow:0_2px_10px_rgb(0_0_0/0.7)]">{i + 1}</span>
-                        <span className="on-shot left-2 bottom-2">{clip.platform}</span>
-                      </a>
-                      {picked && (
-                        <button className="absolute inset-0 z-[2] rounded-[16px]" aria-pressed={picked.includes(clip.id)} aria-label={`Select ${clip.title || "clip"}`} onClick={() => pick(clip.id)}
-                          style={picked.includes(clip.id) ? { boxShadow: "0 0 0 3px var(--color-mark)" } : undefined}>
-                          <span className={`absolute right-2 top-2 grid place-items-center w-7 h-7 rounded-full ${picked.includes(clip.id) ? "bg-mark text-ink" : "bg-[rgb(18_18_20/0.74)]"}`}>{picked.includes(clip.id) && <Icon name="check" size={16} />}</span>
-                        </button>
-                      )}
-                      </div>
-                      <h3 className="mt-2.5 text-[14px] font-semibold leading-snug line-clamp-2" title={clip.title}>{clip.title || "Untitled"}</h3>
-                      <p className="small text-muted num">{clip.view_count ? `${formatNumber(clip.view_count)} ${COUNTED[clip.platform] || "views"}` : clip.platform}</p>
-                      <div className="flex gap-1.5 mt-2">
-                      <button className="btn btn-small flex-1" disabled={!!busy} onClick={() => download(session, clip, i)}>
-                        {busy ? <><Spinner />{busy(s)}</> : s?.state === "done" ? <><Icon name="check" size={16} />Downloaded</> : s?.state === "failed" ? "Try again" : <><Icon name="down" size={16} />Download</>}
-                      </button>
-                      <button className="btn btn-small btn-icon" disabled={!!busy || !!all} aria-label="Delete this clip" title="Delete this clip" onClick={() => askClips([clip.id])}><Icon name="trash" size={16} /></button>
-                      </div>
-                      {s?.state === "failed" && <p className="small text-bad mt-1.5">{s.message}</p>}
-                    </li>
-                  );
-                })}
-              </ol>
-            )}
-          </div>
-        ) : sessions ? <Empty title="No topic with these words" text="Try fewer or different words." /> : <LoadingShots count={6} />}
-      </div>
-      <Confirm ask={ask} onClose={() => setAsk(null)} />
+          {topics?.length > 0 && !shown.length && <div className="mt-6"><Empty title="Nothing found" text="Try fewer or different words, or choose Everyone." /></div>}
+        </>
+      )}
+      <TeamSheet open={showTeam} onClose={() => setShowTeam(false)} team={team} userId={user.id} />
     </>
+  );
+}
+
+function TopicCard({ topic, clips, people, userId, fresh, progress, onOpen, onDownload }) {
+  const box = useRef(null);
+  const count = topic.clips.length;
+
+  // Pictures are only loaded for topics that are on the screen, or almost
+  useEffect(() => {
+    if (!count) return;
+    const watch = new IntersectionObserver(([entry]) => { if (entry.isIntersecting) wantClips(topic.id); }, { rootMargin: "400px" });
+    watch.observe(box.current);
+    return () => watch.disconnect();
+  }, [topic.id, count]);
+
+  return (
+    <li ref={box} className="topic panel panel-link">
+      <button className="topic-open" onClick={onOpen} aria-label={`Open ${topic.topic_name}`} />
+      <div className="grid grid-cols-3 gap-1.5">
+        {[0, 1, 2].map((i) => <span key={i} className={`shot topic-shot ${i < count && !clips ? "loading" : ""}`}>{clips?.[i] && <ClipPicture clip={clips[i]} />}</span>)}
+        {!count && <span className="absolute inset-x-0 top-[66px] text-center small text-muted">No clips yet</span>}
+        {fresh > 0 && <span className="on-shot left-5 top-5 !bg-mark text-ink">{fresh} new</span>}
+      </div>
+      <h2 className="font-bold text-[16px] leading-snug mt-3.5 line-clamp-1" title={topic.topic_name}>{topic.topic_name}</h2>
+      {progress ? (
+        <div className="mt-3 mb-1" role="progressbar" aria-valuenow={Math.round(progress.percent)} aria-label={`Downloading ${topic.topic_name}`}>
+          <p className="small text-muted num mb-1.5">{progress.done} of {progress.total} done</p>
+          <div className="bar"><i style={{ width: `${progress.percent}%` }} /></div>
+        </div>
+      ) : (
+        <div className="flex items-end justify-between gap-2 mt-1.5 small text-muted num min-h-11">
+          <span className="min-w-0 grid gap-1.5">
+            <Finders topic={topic} people={people} userId={userId} />
+            <span>{plural(count, "clip")}, {timeAgo(topic.last)}</span>
+          </span>
+          {count > 0 && <button className="btn btn-icon relative z-[2]" disabled={!clips} onClick={onDownload} aria-label={`Download all clips of ${topic.topic_name}`} title="Download all"><Icon name="down" /></button>}
+        </div>
+      )}
+    </li>
+  );
+}
+
+function NewTopic({ team }) {
+  const toast = useToast();
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const field = useRef(null);
+
+  const add = useCallback(async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await addTopic(name.trim());
+      setName("");
+      toast("Topic added. It is in the RankFlow extension now.");
+    } catch (err) {
+      toast(err.message, true);
+    }
+    setBusy(false);
+  }, [name, toast]);
+
+  return (
+    <form className="topic topic-new" onSubmit={add} onClick={() => field.current.focus()}>
+      <span className="grid place-items-center w-11 h-11 rounded-full bg-raised"><Icon name="plus" size={22} /></span>
+      <div>
+        <h2 className="font-bold text-[16px]">New topic</h2>
+        <p className="small text-muted mt-1">{team ? "Your team can add clips to it with the extension." : "Then add clips to it with the extension."}</p>
+      </div>
+      <div className="flex gap-2 mt-auto">
+        <input ref={field} className="field !min-h-[42px]" value={name} onChange={(e) => setName(e.target.value)} placeholder="Funniest goats" aria-label="Name of the new topic" maxLength={200} />
+        <button className="btn btn-main" disabled={!name.trim() || busy}>{busy ? <Spinner /> : "Add"}</button>
+      </div>
+    </form>
   );
 }

@@ -123,6 +123,30 @@ a.shot:hover, button.shot:hover { transform: translateY(-3px); }
 .on-shot { position: absolute; z-index: 1; padding: 4px 9px; border-radius: 9px; background: rgb(18 18 20 / 0.74); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .grid-shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 32px 22px; }
 
+/* ── Library ── */
+.grid-topics { display: grid; grid-template-columns: repeat(auto-fill, minmax(258px, 1fr)); gap: 18px; }
+.topic { position: relative; height: 100%; padding: 14px; content-visibility: auto; contain-intrinsic-size: 262px; }
+.topic-open { position: absolute; inset: 0; z-index: 1; border-radius: 22px; }
+.topic-shot { aspect-ratio: 3 / 4.6; border-radius: 12px; }
+.topic-new { display: flex; flex-direction: column; gap: 14px; padding: 18px; min-height: 262px; border-radius: 22px; border: 1.5px dashed rgb(255 255 255 / 0.24); cursor: text; }
+.topic-new:hover, .topic-new:focus-within { border-color: rgb(255 217 26 / 0.7); }
+/* Round buttons on a picture. Delete only shows when the mouse is there. */
+.clip-button { position: absolute; z-index: 2; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: rgb(18 18 20 / 0.78); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.25), inset 0 0 0 1px rgb(255 255 255 / 0.12); transition: background-color 0.14s, color 0.14s, opacity 0.14s; }
+.clip-get:hover { background: var(--color-mark); color: var(--color-ink); }
+.clip-get.is-done { background: var(--color-good); color: var(--color-ink); }
+.clip-delete { width: 34px; height: 34px; opacity: 0; }
+.clip:hover .clip-delete, .clip-delete:focus-visible { opacity: 1; }
+.clip-delete:hover { background: #ff8370; color: #2a0b05; }
+@media (hover: none) { .clip-delete { opacity: 1; } }
+.clip-bar { position: absolute; z-index: 2; inset: auto 0 0 0; display: grid; gap: 7px; padding: 34px 12px 13px; border-radius: 0 0 16px 16px; background: linear-gradient(transparent, rgb(0 0 0 / 0.86) 45%); }
+.picked-bar { position: fixed; z-index: 45; left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 10px; border-radius: 18px; max-width: calc(100vw - 24px); overflow-x: auto; white-space: nowrap; }
+
+/* A thin line at the top of the window while something loads */
+.load-line { position: fixed; z-index: 50; inset: 0 0 auto 0; height: 3px; overflow: hidden; pointer-events: none; transition: opacity 0.3s; }
+.load-line::before { content: ""; position: absolute; inset: 0; width: 40%; background: linear-gradient(90deg, transparent, var(--color-mark)); animation: run 1.1s ease-in-out infinite; }
+@keyframes run { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
+
+.bar-big { height: 10px; border-radius: 5px; }
 .bar { height: 6px; border-radius: 3px; background: rgb(255 255 255 / 0.12); }
 .bar > i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(#ffe765, #ffcf0a); box-shadow: 0 0 10px rgb(255 217 26 / 0.35); transition: width 0.25s linear; }
 

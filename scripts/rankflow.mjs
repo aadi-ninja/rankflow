@@ -205,9 +205,9 @@ if ((await start(what)) && what === "setup") {
   console.log(`
   One last step, only once, for the save buttons:
     1. Open chrome://extensions in Chrome
-    2. Turn on Developer mode, at the top right
+    2. Turn on Developer mode, at the top right, and leave it on
     3. Click Load unpacked and choose this folder:
        ${path.join(ROOT, "extension")}
-    4. Copy your Sync Key from Settings in RankFlow into the extension
+    4. Load the RankFlow page again. The buttons connect by themselves
 `);
 }

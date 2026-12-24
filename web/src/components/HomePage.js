@@ -14,6 +14,7 @@ import TopicSheet from "@/components/TopicSheet";
 import { Icon, ToastProvider } from "@/components/ui";
 import { useApiKey } from "@/lib/apiKey";
 import { AppContext } from "@/lib/app";
+import { useConnect } from "@/lib/extension";
 import { refreshUploads } from "@/lib/radar";
 import { useStore } from "@/lib/useStore";
 
@@ -36,21 +37,28 @@ function App() {
   const [topic, setTopic] = useState(null);
   const [links, setLinks] = useState(null); // links handed to the Clip Finder
   const { key: apiKey, loaded: keyLoaded } = useApiKey(user);
+  useConnect(user?.id);
   const [channels] = useStore("channels");
   const [uploads] = useStore("uploads");
   const refreshing = useRef(false);
 
-  const go = useCallback((id) => {
+  const go = useCallback((id, part) => {
     setPage(id);
     setOpened((all) => (all.includes(id) ? all : [...all, id]));
-    history.replaceState(null, "", `#${id}`);
+    history.replaceState(null, "", `#${id}${typeof part === "string" ? `/${part}` : ""}`);
+    window.dispatchEvent(new PopStateEvent("popstate")); // the Library shows what the address says
     window.scrollTo(0, 0);
   }, []);
 
   useEffect(() => {
-    const wanted = location.hash.slice(1);
-    if (PAGES.some((p) => p.id === wanted)) queueMicrotask(() => go(wanted));
+    const [wanted, part] = location.hash.slice(1).split("/");
+    if (PAGES.some((p) => p.id === wanted)) queueMicrotask(() => go(wanted, part));
   }, [go]);
+
+  // Friends who only collect clips have no YouTube key. They start in the Library.
+  useEffect(() => {
+    if (keyLoaded && !apiKey && !PAGES.some((p) => p.id === location.hash.slice(1).split("/")[0])) queueMicrotask(() => go("library"));
+  }, [keyLoaded, apiKey, go]);
 
   // Watched channels are looked at again every 3 hours. Costs 2 points each.
   useEffect(() => {
