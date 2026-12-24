@@ -6,6 +6,7 @@ import path from "path";
 import { Readable } from "stream";
 import { pipeline } from "stream/promises";
 import { detectPlatform } from "@/lib/platforms";
+import { refuseOthers } from "@/lib/server/local";
 import { log, since } from "@/lib/server/log";
 import { ytDlp } from "@/lib/server/ytdlp";
 
@@ -52,6 +53,8 @@ const { jobs, lanes } = (globalThis.rankflowDownloads ??= { jobs: new Map(), lan
  * GET  ?file=ID           the finished video. Can be fetched once.
  */
 export async function POST(request) {
+  const refused = refuseOthers(request);
+  if (refused) return refused;
   const { id, url } = await request.json().catch(() => ({}));
   if (!/^[\w-]{8,64}$/.test(id || "") || jobs.has(id)) {
     return NextResponse.json({ error: "Missing or repeated id" }, { status: 400 });
@@ -68,6 +71,8 @@ export async function POST(request) {
 }
 
 export async function GET(request) {
+  const refused = refuseOthers(request);
+  if (refused) return refused;
   const { searchParams } = new URL(request.url);
 
   if (searchParams.has("progress")) {
@@ -249,6 +254,7 @@ async function downloadWithYtDlp(videoUrl, { onProgress, cookieFile, args = [] }
 
 // ── Files ──
 async function saveUrl(url, referer, { onProgress } = {}) {
+  if (!/^https:\/\//.test(url)) throw new Error("the video has an unusual address"); // another website gave us this address
   const res = await fetch(url, {
     headers: { "User-Agent": USER_AGENT, Referer: referer },
     signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),

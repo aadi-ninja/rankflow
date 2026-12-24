@@ -3,9 +3,12 @@ import { stat } from "fs/promises";
 import { NextResponse } from "next/server";
 import { Readable } from "stream";
 import { isKey, videoFile } from "@/lib/server/finder";
+import { refuseOthers } from "@/lib/server/local";
 
 /** GET ?key=  the video itself, in parts, so the page can play one clip of it */
 export async function GET(request) {
+  const refused = refuseOthers(request);
+  if (refused) return refused;
   const key = new URL(request.url).searchParams.get("key");
   const file = isKey(key) ? videoFile(key) : null;
   const size = file && (await stat(file).then((s) => s.size, () => 0));

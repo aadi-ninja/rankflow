@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
-import { log } from "@/lib/server/log";
 import { isKey, picture, remember } from "@/lib/server/finder";
+import { refuseOthers } from "@/lib/server/local";
+import { log } from "@/lib/server/log";
 
 /** GET ?key=&at=SECONDS&small=1&nolist=1  a picture without title and black bars */
 export async function GET(request) {
+  const refused = refuseOthers(request);
+  if (refused) return refused;
   const { searchParams } = new URL(request.url);
   const key = searchParams.get("key");
   const at = Number(searchParams.get("at"));

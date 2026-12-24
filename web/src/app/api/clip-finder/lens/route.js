@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
 import { isKey } from "@/lib/server/finder";
+import { refuseOthers } from "@/lib/server/local";
 
 /**
  * GET ?key=&at=  a small page that hands the picture to Google Lens and turns
  * into the results. It uses the same upload form as Google's own search page.
  */
 export async function GET(request) {
+  const refused = refuseOthers(request);
+  if (refused) return refused;
   const { searchParams } = new URL(request.url);
   const key = searchParams.get("key");
   const at = Number(searchParams.get("at"));
