@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AuthProvider, { useAuth } from "@/components/AuthProvider";
+import Bulk from "@/components/Bulk";
 import Channels from "@/components/Channels";
 import ClipFinder from "@/components/ClipFinder";
 import Discover from "@/components/Discover";
@@ -25,6 +26,7 @@ const PAGES = [
   { id: "discover", label: "Discover", Page: Discover },
   { id: "finder", label: "Clip Finder", Page: ClipFinder },
   { id: "library", label: "Library", Page: Library },
+  { id: "bulk", label: "Bulk Download", Page: Bulk },
   { id: "channels", label: "Channels", Page: Channels },
   { id: "plan", label: "Plan", Page: Plan },
   { id: "settings", label: "Settings", Page: Settings },

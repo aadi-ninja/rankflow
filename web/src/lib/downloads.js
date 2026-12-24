@@ -1,4 +1,5 @@
 // Talks to /api/download: starts downloads on the server and follows them.
+import { saveInto } from "./folder";
 import { own } from "./own";
 
 const POLL_MS = 250;
@@ -49,10 +50,11 @@ export async function prepareDownload(url, onUpdate) {
   return id;
 }
 
-/** Puts a prepared video into the Downloads folder. */
-export async function saveDownload(id, filename) {
+/** Puts a prepared video into the chosen folder, or into Downloads. */
+export async function saveDownload(id, filename, folder) {
   const res = await own(`/api/download?file=${id}`);
   if (!res.ok) throw new Error(res.status === 404 ? "This download waited too long. Try it again." : `Download failed (HTTP ${res.status})`);
+  if (folder) return saveInto(folder, filename, res.body);
   const link = document.createElement("a");
   link.href = URL.createObjectURL(await res.blob());
   link.download = filename;

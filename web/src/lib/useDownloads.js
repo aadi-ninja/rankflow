@@ -11,7 +11,7 @@ const fileName = (topic, index) => `clip_${String(index + 1).padStart(2, "0")}_$
 export const percentOf = (s) => ({ waiting: 0, running: Math.min(95, s?.percent || 0), ready: 97, done: 100, failed: 100 })[s?.state] ?? 0;
 export const isBusy = (s) => ["waiting", "running", "ready"].includes(s?.state);
 
-/** Downloads of clips, and of many clips of a topic at once. */
+/** Downloads of clips, and of many clips of a topic at once. Links from the page Bulk Download are a topic with "bulk", and with "folder" if one was chosen. */
 export function useDownloads(toast) {
   const [status, setStatus] = useState({}); // clip id -> { state, percent, message }
   const [runs, setRuns] = useState({}); // topic id -> ids of the clips that download together
@@ -24,7 +24,7 @@ export function useDownloads(toast) {
       const id = await prepareDownload(clip.video_url, say);
       say({ state: "ready" });
       await turn;
-      await saveDownload(id, fileName(topic.topic_name, index));
+      await saveDownload(id, fileName(topic.topic_name, index), topic.folder);
       say({ state: "done" });
       return true;
     } catch (err) {
@@ -45,13 +45,13 @@ export function useDownloads(toast) {
       turn = before.then(async () => {
         if (!(await work)) return;
         saved++;
-        await new Promise((r) => setTimeout(r, SAVE_GAP_MS));
+        if (!topic.folder) await new Promise((r) => setTimeout(r, SAVE_GAP_MS));
       });
     }
     await turn;
     setRuns(({ [topic.id]: _, ...rest }) => rest);
     const failed = chosen.length - saved;
-    toast(failed ? `${saved} downloaded, ${failed} failed. Open "${topic.topic_name}" to see why.` : `All ${saved} clips of "${topic.topic_name}" downloaded.`, failed > 0);
+    toast(failed ? `${saved} downloaded, ${failed} failed. ${topic.bulk ? "The list on Bulk Download shows" : `Open "${topic.topic_name}" to see`} why.` : topic.bulk ? `${saved === 1 ? "The video is" : `All ${saved} videos are`} ${topic.folder ? `in "${topic.folder.name}"` : "downloaded"}.` : `All ${saved} clips of "${topic.topic_name}" downloaded.`, failed > 0);
   }
 
   /** { done, total, percent } while many clips of this topic download, or null */

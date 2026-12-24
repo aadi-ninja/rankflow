@@ -12,6 +12,7 @@ New here? Read [README_FIRST.txt](README_FIRST.txt).
 | **Discover** | New channels with big views, the fastest videos, hot topics, top channels |
 | **Clip Finder** | Paste ranking videos. It cuts them into clips, joins the ones that repeat, and opens each in Google Lens. Click a video to watch it with every cut marked |
 | **Library** | All topics and clips of you and your team, with the name of who found each. Download a clip, or a whole topic in order |
+| **Bulk Download** | Paste up to 100 links from TikTok, Instagram, YouTube, Reddit and Facebook. They download together and are saved in order, in Downloads or a folder you choose |
 | **Channels** | Your channels with advice made from your own numbers (make again, stop, how long), your rivals and what works for them |
 | **Plan** | Which topic goes on which channel and when, with a warning for repeats |
 
