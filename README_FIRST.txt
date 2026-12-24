@@ -16,6 +16,7 @@ SAVE BUTTONS IN CHROME (once)
   4. Copy your Sync Key from Settings in RankFlow into the extension
 
 IF SOMETHING FAILS
+  - Look at the black window. It shows what RankFlow does, and errors in red.
   - A download fails: close RankFlow and start it again. It gets the newest
     video downloader once a day.
   - "Another program uses localhost:3000": close the other RankFlow window.

@@ -11,6 +11,8 @@ export const metadata = {
 export default function RootLayout({ children }) {
   return (
     <html lang="en" className={archivo.variable}>
+      {/* YouTube's pictures come sooner when the connection is already open */}
+      <head><link rel="preconnect" href="https://i.ytimg.com" /></head>
       <body>{children}</body>
     </html>
   );

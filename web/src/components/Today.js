@@ -2,8 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import NeedKey from "@/components/NeedKey";
-import { useAmbient } from "@/components/Ambient";
-import { Empty, Icon, PageHead, Picture, Spinner, VideoCard, formatNumber, plural, timeAgo, useToast } from "@/components/ui";
+import { Empty, Icon, PageHead, Glow, Picture, Spinner, VideoCard, formatNumber, plural, timeAgo, useToast } from "@/components/ui";
 import { useApp } from "@/lib/app";
 import { daysOld, pickToday, searchMarket, uploadsOf } from "@/lib/radar";
 import { useStore } from "@/lib/useStore";
@@ -42,7 +41,6 @@ export default function Today({ active }) {
   }, [apiKey, ready, saved, search]);
 
   const topics = useMemo(() => (ready ? pickToday({ search: searches["30"], channels, uploads }) : []), [ready, searches, channels, uploads]);
-  useAmbient(active, topics[0]?.video.thumbnail);
   const rivals = useMemo(() => (ready
     ? uploadsOf(channels.filter((c) => !c.mine), uploads).filter((v) => v.times >= 2 && daysOld(v.publishedAt) < 10).sort((a, b) => b.times - a.times).slice(0, 6)
     : []), [ready, channels, uploads]);
@@ -60,7 +58,7 @@ export default function Today({ active }) {
             <li key={t.topic} className="panel panel-link">
               <button onClick={() => openTopic(t.topic)} className="w-full text-left grid grid-cols-[44px_72px_minmax(0,1fr)] sm:grid-cols-[72px_84px_minmax(0,1fr)_auto] items-center gap-4 sm:gap-5 p-4 rounded-[22px]">
                 <span className={`rank text-center text-[60px] sm:text-[92px] ${i === 0 ? "text-mark" : "rank-glass"}`}>{i + 1}</span>
-                <span className="shot"><Picture src={t.video.thumbnail} eager /></span>
+                <span className="relative"><Glow src={t.video.thumbnail} className="glow-wide" /><span className="shot"><Picture src={t.video.thumbnail} eager large /></span></span>
                 <span className="min-w-0">
                   <span className="heading block !text-[21px]">{t.topic}</span>
                   <span className="block text-muted mt-1 max-w-[56ch]">{t.reason}</span>

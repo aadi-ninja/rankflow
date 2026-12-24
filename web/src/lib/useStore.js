@@ -73,8 +73,10 @@ export function useVision() {
   const now = useSyncExternalStore(subscribe, () => vision, () => NO_VISION);
   return [now, async (value) => {
     const res = await fetch("/api/store", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "visionKey", value }) });
-    if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || "The key could not be saved.");
+    const answer = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(answer?.error || "The key could not be saved.");
     vision = { ...vision, hasKey: !!value.trim() };
     tell();
+    return answer?.problem; // saved, but Google is not ready for it yet
   }];
 }

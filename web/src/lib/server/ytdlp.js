@@ -6,6 +6,7 @@ import { spawn } from "child_process";
 import { existsSync } from "fs";
 import path from "path";
 import { createInterface } from "readline";
+import { log } from "./log";
 
 const ROOT = /* turbopackIgnore: true */ process.cwd();
 const TIMEOUT_MS = 5 * 60 * 1000;
@@ -25,6 +26,7 @@ export async function warmUp() {
   while (state.workers.length < COPIES) {
     if (!(await startWorker().ready)) return;
   }
+  log("Downloader", `ready, yt-dlp ${state.workers[0]?.version}`, "good");
 }
 
 function pickWorker() {
@@ -38,15 +40,18 @@ function pickWorker() {
 
 function startWorker() {
   const child = spawn(tool("python"), ["-u", path.join(ROOT, "engine", "ytdlp_worker.py")], {
-    stdio: ["pipe", "pipe", "ignore"], windowsHide: true, env: { ...process.env, PYTHONIOENCODING: "utf-8" },
+    stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: { ...process.env, PYTHONIOENCODING: "utf-8" },
   });
+  let errors = "";
+  child.stderr.on("data", (d) => { errors = (errors + d).slice(-500); });
   const worker = { child, version: null, busy: 0, broken: false };
   state.workers.push(worker);
   worker.ready = new Promise((resolve) => {
     const stop = (works) => {
       resolve(works);
-      if (works) return;
+      if (works || worker.broken) return;
       worker.broken = true;
+      log("Downloader", worker.version ? `one copy of yt-dlp stopped, a new one starts when needed. ${errors}` : `yt-dlp could not stay loaded, so downloads start more slowly. ${errors}`, "warn");
       for (const [id, job] of state.jobs) {
         if (job.worker !== worker) continue;
         state.jobs.delete(id);
@@ -76,6 +81,7 @@ function startWorker() {
   child.unref();
   child.stdin.unref?.();
   child.stdout.unref?.();
+  child.stderr.unref?.();
   return worker;
 }
 
@@ -159,7 +165,7 @@ function runOnce(args, onProgress, timeoutMs) {
 
 function fail(err) {
   if (err.timedOut) return err;
-  console.error("[yt-dlp]", err.message.slice(-400));
+  log("yt-dlp", err.message.slice(-500), "bad");
   return Object.assign(new Error(explain(err.message)), { tooMany: /not a bot|\b429\b/i.test(err.message) });
 }
 

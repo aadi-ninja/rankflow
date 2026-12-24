@@ -1,15 +1,15 @@
 @import "tailwindcss";
 
-/* Glass: see-through white on a dark room. The light in the room is already
-   blurred (see Ambient.js), so panels need no blur of their own and scrolling
-   stays smooth. Only things that float over the page blur what is behind them. */
+/* Clear glass on black: thin see-through panels with a sharp, bright edge. Panels
+   need no blur of their own, so scrolling stays smooth. Only things that float
+   over the page soften what is behind them. */
 @theme {
-  --color-bg: #0c0c0e;
+  --color-bg: #000;
   --color-panel: rgb(255 255 255 / 0.06);
   --color-raised: rgb(255 255 255 / 0.11);
-  --color-line: rgb(255 255 255 / 0.09);
-  --color-text: #fbfaf6;
-  --color-muted: rgb(255 255 255 / 0.72);
+  --color-line: rgb(255 255 255 / 0.12);
+  --color-text: #fff;
+  --color-muted: #c3c3ca;
   --color-mark: #ffd91a;
   --color-ink: #171500;
   --color-good: #8fe6a9;
@@ -18,11 +18,11 @@
 }
 
 :root {
-  --glass: linear-gradient(165deg, rgb(255 255 255 / 0.15), rgb(255 255 255 / 0.055) 38%, rgb(255 255 255 / 0.075));
-  /* Light on the top edge, a thin rim, and a soft shadow below */
-  --rim: inset 0 1px 0 rgb(255 255 255 / 0.28), inset 0 0 0 1px rgb(255 255 255 / 0.085);
-  --lift: 0 24px 48px -28px rgb(0 0 0 / 0.75);
-  --float: rgb(24 24 27 / 0.58);
+  --glass: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.75) 22%, transparent 62%) top / 100% 1px no-repeat, linear-gradient(170deg, rgb(255 255 255 / 0.12), rgb(255 255 255 / 0.045) 42%, rgb(255 255 255 / 0.07));
+  /* A thin rim all around, brighter at the top */
+  --rim: inset 0 0 0 1px rgb(255 255 255 / 0.13), inset 0 1px 0 rgb(255 255 255 / 0.2);
+  --float: rgb(9 9 11 / 0.62);
+  --light: 0.38; /* how much light the pictures give off */
 }
 
 html { color-scheme: dark; background: var(--color-bg); }
@@ -39,27 +39,23 @@ button:not(:disabled), select, summary { cursor: pointer; }
 ::selection { background: var(--color-mark); color: var(--color-ink); }
 * { scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / 0.2) transparent; }
 
-/* ── The room behind the glass ── */
-.ambient {
-  position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none;
-  background:
-    radial-gradient(70vw 70vh at 82% -8%, oklch(0.5 0.12 62 / 0.62), transparent 75%),
-    radial-gradient(60vw 70vh at 8% 108%, oklch(0.42 0.13 35 / 0.6), transparent 75%),
-    var(--color-bg);
-}
-.ambient canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; background: var(--color-bg); transition: opacity 0.7s ease; }
-/* A little grain, so soft colours show no steps */
-.ambient::after {
-  content: ""; position: absolute; inset: 0;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .07 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
-}
+/* ── Light ──
+   The page itself is black. Pictures, yellow things and logos give off their own
+   light, and the glass lets it through. */
+.glow { position: absolute; z-index: -1; inset: -4px; width: calc(100% + 8px); height: calc(100% + 8px); max-width: none; object-fit: cover; border-radius: 28px; filter: blur(36px) saturate(1.25); opacity: var(--light); pointer-events: none; }
+.glow-round { inset: -8px; width: calc(100% + 16px); height: calc(100% + 16px); border-radius: 50%; filter: blur(24px) saturate(1.2); }
+.glow-wide { inset: -24px -46px; width: calc(100% + 92px); height: calc(100% + 48px); border-radius: 50%; filter: blur(46px) saturate(1.3); }
+/* The light stays behind everything else in the same group */
+.panel, .grid-shots { isolation: isolate; }
+.text-mark { text-shadow: 0 0 16px rgb(255 217 26 / 0.28); }
+.nav-on svg { filter: drop-shadow(0 0 5px rgb(255 217 26 / 0.4)); }
 
 /* ── Type ── */
 .title { font-size: 38px; line-height: 1.05; font-weight: 800; font-stretch: 84%; letter-spacing: -0.012em; text-wrap: balance; }
 .heading { font-size: 19px; line-height: 1.2; font-weight: 700; font-stretch: 92%; text-wrap: balance; }
 .rank { font-weight: 900; font-style: italic; font-stretch: 72%; line-height: 0.8; letter-spacing: -0.03em; }
 /* Big numbers made of glass: bright at the top, see-through at the bottom */
-.rank-glass { padding: 0.08em 0.12em 0.08em 0; background: linear-gradient(rgb(255 255 255 / 0.95), rgb(255 255 255 / 0.32)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.rank-glass { padding: 0.08em 0.12em 0.08em 0; background: linear-gradient(#fff, rgb(255 255 255 / 0.42)); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .small { font-size: 13px; line-height: 1.4; }
 .num { font-variant-numeric: tabular-nums; }
 
@@ -77,7 +73,7 @@ button:not(:disabled), select, summary { cursor: pointer; }
 .btn-main { font-weight: 700; }
 .btn-main:not(:disabled) {
   background: linear-gradient(#ffec85, #ffd61a 46%, #f8c600); color: var(--color-ink);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.85), inset 0 -1px 0 rgb(120 84 0 / 0.35), 0 12px 26px -14px rgb(255 205 20 / 0.75);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.85), inset 0 -1px 0 rgb(120 84 0 / 0.35), 0 0 22px -4px rgb(255 205 20 / 0.3);
 }
 .btn-main:hover:not(:disabled) { filter: brightness(1.07); }
 .btn-plain { background: transparent; box-shadow: none; color: var(--color-muted); }
@@ -89,45 +85,46 @@ button:not(:disabled), select, summary { cursor: pointer; }
 /* ── Fields: pressed into the glass ── */
 .field {
   width: 100%; min-height: 46px; padding: 10px 15px; border-radius: 13px;
-  background: rgb(0 0 0 / 0.3); border: 1px solid rgb(255 255 255 / 0.1); color: var(--color-text); font-size: 15px;
-  box-shadow: inset 0 2px 6px rgb(0 0 0 / 0.35), 0 1px 0 rgb(255 255 255 / 0.07);
+  background: rgb(255 255 255 / 0.05); border: 1px solid rgb(255 255 255 / 0.16); color: var(--color-text); font-size: 15px;
   transition: border-color 0.14s, box-shadow 0.14s;
 }
 .field::placeholder { color: rgb(255 255 255 / 0.5); }
-.field:hover { border-color: rgb(255 255 255 / 0.22); }
-.field:focus { outline: none; border-color: var(--color-mark); box-shadow: inset 0 2px 6px rgb(0 0 0 / 0.35), 0 0 0 4px rgb(255 217 26 / 0.16); }
+.field:hover { border-color: rgb(255 255 255 / 0.32); }
+.field:focus { outline: none; border-color: var(--color-mark); box-shadow: 0 0 0 4px rgb(255 217 26 / 0.16); }
 select.field { width: auto; min-height: 42px; padding: 0 12px; font-size: 14px; font-weight: 600; }
 select.field option { background: #1d1d20; color: var(--color-text); }
 
 /* A row of choices where one is active */
-.choices { display: inline-flex; gap: 2px; padding: 4px; border-radius: 14px; background: rgb(0 0 0 / 0.3); box-shadow: inset 0 2px 6px rgb(0 0 0 / 0.35), 0 1px 0 rgb(255 255 255 / 0.08); max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.choices { display: inline-flex; gap: 2px; padding: 4px; border-radius: 14px; background: rgb(255 255 255 / 0.05); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12); max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 .choices button { min-height: 34px; padding: 0 14px; border-radius: 10px; font-size: 13px; font-weight: 600; color: var(--color-muted); white-space: nowrap; transition: color 0.14s; }
 .choices button:hover { color: var(--color-text); }
 .choices button[aria-pressed="true"] { background: linear-gradient(rgb(255 255 255 / 0.24), rgb(255 255 255 / 0.12)); box-shadow: var(--rim), 0 4px 10px -6px rgb(0 0 0 / 0.8); color: var(--color-text); }
 
 /* ── Surfaces ── */
-.panel, .note { background: var(--glass); box-shadow: var(--rim), var(--lift); }
+.panel, .note { background: var(--glass); box-shadow: var(--rim); }
 .panel { border-radius: 22px; }
 .note { padding: 12px 15px; border-radius: 15px; font-size: 14px; }
-.note-bad { box-shadow: inset 0 0 0 1px rgb(255 131 112 / 0.5), var(--lift); color: #ffc2b7; }
+.note-bad { box-shadow: inset 0 0 0 1px rgb(255 131 112 / 0.6), 0 0 28px -10px rgb(255 110 90 / 0.7); color: #ffc2b7; }
 /* A panel you can click */
 .panel-link { transition: transform 0.18s ease, background-color 0.18s; }
 .panel-link:hover { background-color: rgb(255 255 255 / 0.05); transform: translateY(-2px); }
 /* Floats over other things, so this one blurs for real */
-.float { background: linear-gradient(165deg, rgb(255 255 255 / 0.12), rgb(255 255 255 / 0.03) 40%), var(--float); box-shadow: var(--rim), 0 32px 80px -24px rgb(0 0 0 / 0.8); -webkit-backdrop-filter: blur(28px) saturate(1.7); backdrop-filter: blur(28px) saturate(1.7); }
+.float { background: linear-gradient(165deg, rgb(255 255 255 / 0.12), rgb(255 255 255 / 0.03) 40%), var(--float); box-shadow: var(--rim); -webkit-backdrop-filter: blur(20px) saturate(1.8); backdrop-filter: blur(20px) saturate(1.8); }
+/* Nothing is behind the side menu on a wide screen, so its text can stay sharp */
+@media (min-width: 768px) { nav.float { background: var(--glass); -webkit-backdrop-filter: none; backdrop-filter: none; } }
 
 .nav-on { background: linear-gradient(rgb(255 255 255 / 0.2), rgb(255 255 255 / 0.09)); box-shadow: var(--rim), 0 10px 20px -14px rgb(0 0 0 / 0.9); }
 
 /* Videos stand upright, like on the phone */
-.shot { position: relative; display: block; width: 100%; aspect-ratio: 9 / 16; border-radius: 16px; overflow: hidden; background: var(--color-raised); box-shadow: 0 18px 32px -20px rgb(0 0 0 / 0.9); transition: transform 0.2s ease; }
+.shot { position: relative; display: block; width: 100%; aspect-ratio: 9 / 16; border-radius: 16px; overflow: hidden; background: #17171a; transition: transform 0.2s ease; }
 .shot > img, .shot > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .shot::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), inset 0 0 0 1px rgb(255 255 255 / 0.1); pointer-events: none; }
 a.shot:hover, button.shot:hover { transform: translateY(-3px); }
 .on-shot { position: absolute; z-index: 1; padding: 4px 9px; border-radius: 9px; background: rgb(18 18 20 / 0.74); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.grid-shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 26px 16px; }
+.grid-shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 32px 22px; }
 
-.bar { height: 6px; border-radius: 3px; background: rgb(0 0 0 / 0.35); box-shadow: 0 1px 0 rgb(255 255 255 / 0.08); overflow: hidden; }
-.bar > i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(#ffe765, #ffcf0a); transition: width 0.25s linear; }
+.bar { height: 6px; border-radius: 3px; background: rgb(255 255 255 / 0.12); }
+.bar > i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(#ffe765, #ffcf0a); box-shadow: 0 0 10px rgb(255 217 26 / 0.35); transition: width 0.25s linear; }
 
 .loading { position: relative; overflow: hidden; background: var(--color-panel); box-shadow: inset 0 0 0 1px var(--color-line); }
 .loading::before { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 20%, rgb(255 255 255 / 0.09), transparent 80%); animation: sweep 1.4s linear infinite; }
@@ -138,7 +135,7 @@ a.shot:hover, button.shot:hover { transform: translateY(-3px); }
 /* ── Side panel with details ── */
 .sheet { position: fixed; inset: 0 0 0 auto; width: min(740px, 100vw); max-width: none; height: 100dvh; max-height: none; margin: 0 0 0 auto; padding: 0; border: 0; color: inherit; overflow: hidden; }
 .sheet[open] { display: flex; flex-direction: column; animation: slide 0.2s cubic-bezier(0.2, 0.8, 0.3, 1); }
-.sheet::backdrop { background: rgb(0 0 0 / 0.42); }
+.sheet::backdrop { background: rgb(0 0 0 / 0.5); }
 @media (min-width: 768px) { .sheet { inset: 12px 12px 12px auto; height: calc(100dvh - 24px); border-radius: 28px; } }
 @keyframes slide { from { transform: translateX(40px); opacity: 0; } }
 
@@ -147,6 +144,5 @@ a.shot:hover, button.shot:hover { transform: translateY(-3px); }
 }
 @media (prefers-reduced-transparency: reduce) {
   :root { --glass: #1c1c1f; --float: #1c1c1f; }
-  .ambient canvas { display: none; }
   .float { -webkit-backdrop-filter: none; backdrop-filter: none; }
 }

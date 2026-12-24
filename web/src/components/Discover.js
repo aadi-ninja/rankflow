@@ -2,7 +2,6 @@
 
 import { useMemo, useState } from "react";
 import NeedKey from "@/components/NeedKey";
-import { useAmbient } from "@/components/Ambient";
 import { Choices, Empty, Icon, LoadingShots, PageHead, Picture, Spinner, VideoCard, formatNumber, plural, timeAgo, useToast } from "@/components/ui";
 import { useApp } from "@/lib/app";
 import { daysOld, groupTopics, searchCost, searchMarket, viewsPerHour } from "@/lib/radar";
@@ -63,7 +62,6 @@ export default function Discover({ active }) {
     return Object.values(all).filter((c) => c.views >= least).sort((a, b) => b.views - a.views);
   }, [found, least]);
 
-  useAmbient(active, { new: newest[0], fast: fastest[0], topics: topics[0]?.videos[0], channels: channels[0]?.videos[0] }[view]?.thumbnail);
 
   const empty = { new: !newest.length, fast: !fastest.length, topics: !topics.length, channels: !channels.length }[view];
 

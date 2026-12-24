@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
+import { tell } from "@/lib/tell";
 
 const AuthContext = createContext({
   user: null,
@@ -24,7 +25,7 @@ export default function AuthProvider({ children }) {
     // Get initial session
     supabase.auth.getSession().then(({ data: { session }, error }) => {
       if (error) {
-        console.warn('[RankFlow] Session fetch failed:', error.message);
+        tell("Login", `could not be read: ${error.message}`, "bad");
         // Clear stale tokens on auth errors (e.g. 429, expired)
         setUser(null);
       } else {
@@ -32,7 +33,7 @@ export default function AuthProvider({ children }) {
       }
       setLoading(false);
     }).catch((err) => {
-      console.warn('[RankFlow] Auth init error:', err);
+      tell("Login", `could not start: ${err.message}`, "bad");
       setUser(null);
       setLoading(false);
     });
@@ -56,7 +57,7 @@ export default function AuthProvider({ children }) {
       },
     });
     if (error) {
-      console.error("Login error:", error.message);
+      tell("Login", error.message, "bad");
       alert("Login Error: " + error.message);
     }
   }
@@ -64,7 +65,7 @@ export default function AuthProvider({ children }) {
   async function signOut() {
     if (!supabase) return;
     const { error } = await supabase.auth.signOut();
-    if (error) console.error("Logout error:", error.message);
+    if (error) tell("Login", `signing out failed: ${error.message}`, "bad");
   }
 
   return (

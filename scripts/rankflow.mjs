@@ -26,9 +26,10 @@ const notes = readNotes();
 const note = (change) => { mkdirSync(TOOLS, { recursive: true }); writeFileSync(NOTES, JSON.stringify(Object.assign(notes, readNotes(), change), null, 2)); };
 const hash = (text) => createHash("sha256").update(text).digest("hex").slice(0, 16);
 
-/** Runs a program. Returns what it wrote, or null if it failed. */
-function run(program, args, { cwd = ROOT, show = false, seconds = 600 } = {}) {
+/** Runs a program. Returns what it wrote, or null if it failed. "explain" shows why it failed. */
+function run(program, args, { cwd = ROOT, show = false, explain = false, seconds = 600 } = {}) {
   const done = spawnSync(program, args, { cwd, encoding: "utf8", windowsHide: true, timeout: seconds * 1000, stdio: show ? "inherit" : ["ignore", "pipe", "pipe"], env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+  if (explain && done.status !== 0) console.error(`\n${`${done.stdout || ""}\n${done.stderr || ""}\n${done.error?.message || ""}`.trim().split("\n").slice(-25).join("\n")}\n`);
   return done.status === 0 ? (done.stdout ?? "").trim() || true : null;
 }
 // npm comes with Node.js, next to node.exe
@@ -85,7 +86,7 @@ function website() {
   if (notes.website === wanted && existsSync(path.join(WEB, ".next", "BUILD_ID"))) return true;
   say("Building RankFlow, this takes a moment");
   note({ website: null });
-  if (!run(process.execPath, [path.join(WEB, "node_modules", "next", "dist", "bin", "next"), "build"], { cwd: WEB })) return false;
+  if (!run(process.execPath, [path.join(WEB, "node_modules", "next", "dist", "bin", "next"), "build"], { cwd: WEB, explain: true })) return false;
   note({ website: wanted });
   return true;
 }
@@ -96,7 +97,7 @@ function ytDlp() {
   const folder = path.join(TOOLS, "yt-dlp");
   const python = path.join(folder, "Scripts", "python.exe");
   const works = () => existsSync(python) && run(python, ["-c", "import yt_dlp"], { seconds: 60 });
-  const install = (seconds) => run(python, ["-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--upgrade", "yt-dlp[default]"], { seconds });
+  const install = (seconds) => run(python, ["-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--upgrade", "yt-dlp[default]"], { seconds, explain: true });
   if (existsSync(python) && Date.now() - (notes.ytDlpChecked || 0) < DAY) return;
   if (existsSync(python)) {
     say("Updating the video downloader");
@@ -170,12 +171,16 @@ async function start(what) {
   if (!lock()) { say("RankFlow is already starting in another window."); return false; }
   if (update()) { again(what); return false; } // the new version did the rest
   if (!prepare()) stop("RankFlow could not be prepared. Check your internet connection and start it again.");
-  const server = spawn(process.execPath, [path.join(WEB, "node_modules", "next", "dist", "bin", "next"), "start", "-p", PORT, "-H", "localhost"], { cwd: WEB, stdio: ["ignore", "ignore", "inherit"] });
+  const server = spawn(process.execPath, [path.join(WEB, "node_modules", "next", "dist", "bin", "next"), "start", "-p", PORT, "-H", "localhost"], { cwd: WEB, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...(process.stdout.isTTY && { RANKFLOW_COLOUR: "1" }) } });
+  // Through a pipe, because marking text in the window would otherwise pause the whole website
+  server.stdout.pipe(process.stdout);
+  server.stderr.pipe(process.stderr);
   server.on("exit", (code) => stop(`RankFlow stopped${code ? ` (${code})` : ""}.`));
   for (let i = 0; i < 120 && !(await answers("/")); i++) await new Promise((r) => setTimeout(r, 250));
   unlock();
   say(`RankFlow is open at ${ADDRESS}`);
   say("Keep this window open. Close it to stop RankFlow.");
+  say("Below you see everything RankFlow does. Errors are red.\n");
   openBrowser();
   return true;
 }

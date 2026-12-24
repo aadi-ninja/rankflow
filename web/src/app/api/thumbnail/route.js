@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { log } from "@/lib/server/log";
 
 // Image servers of the supported platforms. Anything else is refused, so other
 // websites cannot use this route to reach addresses on this computer or network.
@@ -49,7 +50,8 @@ export async function GET(request) {
         "Cache-Control": "public, max-age=86400", // Cache for 24h
       },
     });
-  } catch {
+  } catch (err) {
+    log("Pictures", `${imageUrl.hostname} did not answer: ${err.message}`, "warn");
     return new NextResponse(null, { status: 502 });
   }
 }

@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Ambient from "@/components/Ambient";
 import AuthProvider, { useAuth } from "@/components/AuthProvider";
 import Channels from "@/components/Channels";
 import ClipFinder from "@/components/ClipFinder";
@@ -91,7 +90,7 @@ function App() {
             <button onClick={signOut} className="hover:text-text underline underline-offset-4 decoration-line">Sign out</button>
           </div>
         </nav>
-        <main className="min-w-0 px-5 md:pl-9 md:pr-10 py-8 md:py-11 max-w-[1340px] w-full">
+        <main className="min-w-0 px-5 md:pl-9 md:pr-10 py-8 md:py-11 max-w-[1720px] w-full">
           {PAGES.filter((p) => opened.includes(p.id)).map(({ id, Page }) => (
             <section key={id} hidden={page !== id}><Page active={page === id} /></section>
           ))}
@@ -112,5 +111,5 @@ export function Logo({ size = 22 }) {
 }
 
 export default function Home() {
-  return <AuthProvider><ToastProvider><Ambient /><App /></ToastProvider></AuthProvider>;
+  return <AuthProvider><ToastProvider><App /></ToastProvider></AuthProvider>;
 }

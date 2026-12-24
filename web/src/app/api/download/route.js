@@ -6,6 +6,7 @@ import path from "path";
 import { Readable } from "stream";
 import { pipeline } from "stream/promises";
 import { detectPlatform } from "@/lib/platforms";
+import { log, since } from "@/lib/server/log";
 import { ytDlp } from "@/lib/server/ytdlp";
 
 const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
@@ -99,11 +100,14 @@ export async function GET(request) {
 
 async function runJob(id, job, platform, url) {
   job.state = "running";
+  const start = Date.now();
+  log("Download", `${platform}: started ${url}`);
   try {
     job.file = await HANDLERS[platform](url, { onProgress: (percent) => { job.percent = percent; } });
     job.state = "ready";
+    log("Download", `${platform}: done in ${since(start)}, ${((await stat(job.file)).size / 1e6).toFixed(1)} MB ${url}`, "good");
   } catch (err) {
-    console.error("[Download API] Error:", err.message);
+    log("Download", `${platform}: failed after ${since(start)}. ${err.message} ${url}`, "bad");
     job.error = err.message;
     job.state = "failed";
   }
@@ -157,7 +161,7 @@ async function handleTikTok(videoUrl, options) {
       if (!playUrl) throw new Error(json.msg || "no play URL");
       return await saveUrl(playUrl, "https://www.tikwm.com/", options);
     } catch (e) {
-      console.warn(`[Download] TikWM attempt ${attempt} failed:`, e.message);
+      log("Download", `TikTok: TikWM try ${attempt} of 3 failed: ${e.message}`, "warn");
       if (attempt < 3) await new Promise((r) => setTimeout(r, 1500 * attempt));
     }
   }
@@ -173,7 +177,7 @@ async function handleInstagram(videoUrl, options) {
     try {
       return await downloadWithYtDlp(videoUrl, { ...options, cookieFile });
     } catch (e) {
-      console.warn(`[Download] yt-dlp failed for Instagram (${cookieFile ? "with" : "no"} cookies):`, e.message);
+      log("Download", `Instagram: ${cookieFile ? "with" : "without"} the login in cookies.txt it failed: ${e.message}`, "warn");
     }
   }
 
@@ -183,7 +187,7 @@ async function handleInstagram(videoUrl, options) {
     if (!result?.url_list?.length) throw new Error("no URLs");
     return await saveUrl(result.url_list[0], "https://www.instagram.com/", options);
   } catch (e) {
-    console.error("[Download] instagram-url-direct failed:", e.message);
+    log("Download", `Instagram: the last way failed too: ${e.message}`, "warn");
     throw new Error("Instagram did not give out this video. It may be private or need a login.");
   }
 }
@@ -194,7 +198,7 @@ async function handleYouTube(videoUrl, options) {
     return await downloadWithYtDlp(videoUrl, { ...options, args: FAST_YOUTUBE });
   } catch (e) {
     if (e.timedOut) throw e;
-    console.warn("[Download] Fast YouTube download failed, trying the normal way:", e.message);
+    log("Download", `YouTube: the fast way failed, trying the normal way: ${e.message}`, "warn");
     return downloadWithYtDlp(videoUrl, options);
   }
 }
@@ -207,7 +211,7 @@ async function handleReddit(videoUrl, options) {
   } catch (e) {
     const id = direct?.match(/^v\.redd\.it\/(\w+)$/)?.[1];
     if (!id) throw e;
-    console.warn("[Download] Reddit post failed, trying the video address:", e.message);
+    log("Download", `Reddit: the post failed, trying the video address: ${e.message}`, "warn");
     return downloadWithYtDlp(`https://v.redd.it/${id}/DASHPlaylist.mpd`, options);
   }
 }

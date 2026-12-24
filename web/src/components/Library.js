@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useAmbient } from "@/components/Ambient";
-import { Empty, Icon, LoadingShots, PageHead, Picture, Spinner, formatNumber, plural, timeAgo, useToast } from "@/components/ui";
+import { Empty, Icon, LoadingShots, PageHead, Glow, Picture, Spinner, formatNumber, plural, timeAgo, useToast } from "@/components/ui";
 import { useApp } from "@/lib/app";
 import { prepareDownload, saveDownload } from "@/lib/downloads";
 import { loadClips, loadSessions, useLibrary } from "@/lib/library";
@@ -39,7 +38,6 @@ export default function Library({ active }) {
   const session = shown.find((s) => s.id === chosen) || shown[0] || null;
   const list = session ? clips[session.id] : null;
 
-  useAmbient(active, list?.[0] ? pictureOf(list[0]) : null);
 
   // Clips saved with the extension show up when coming back to this page
   useEffect(() => {
@@ -141,11 +139,14 @@ export default function Library({ active }) {
                   const busy = BUSY[s?.state];
                   return (
                     <li key={clip.id} className="min-w-0">
+                      <div className="relative">
+                      <Glow src={pictureOf(clip)} />
                       <a className="shot" href={clip.video_url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${clip.title || "clip"}`}>
-                        <Picture src={pictureOf(clip)} />
+                        <Picture src={pictureOf(clip)} large />
                         <span className="rank absolute right-3 bottom-3 text-[52px] text-white [text-shadow:0_2px_10px_rgb(0_0_0/0.7)]">{i + 1}</span>
                         <span className="on-shot left-2 bottom-2">{clip.platform}</span>
                       </a>
+                      </div>
                       <h3 className="mt-2.5 text-[14px] font-semibold leading-snug line-clamp-2" title={clip.title}>{clip.title || "Untitled"}</h3>
                       <p className="small text-muted num">{clip.view_count ? `${formatNumber(clip.view_count)} ${COUNTED[clip.platform] || "views"}` : clip.platform}</p>
                       <button className="btn btn-small w-full mt-2" disabled={!!busy} onClick={() => download(session, clip, i)}>

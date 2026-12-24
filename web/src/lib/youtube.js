@@ -3,6 +3,8 @@
 // Everything that asks YouTube. A search costs 100 points, everything else 1.
 // YouTube gives every key 10,000 points a day.
 
+import { tell } from "@/lib/tell";
+
 const API = "https://www.googleapis.com/youtube/v3/";
 export const DAILY_POINTS = 10000;
 
@@ -22,7 +24,20 @@ function count(points) {
   try { localStorage.setItem("rf_points", JSON.stringify({ day: today(), used: pointsUsed() + points })); } catch { /* only the counter is lost */ }
 }
 
+/** Asks YouTube, and shows in the black window what was asked and what went wrong. */
 async function ask(path, params, apiKey, points = 1) {
+  const what = path + (params.q ? ` "${params.q}"` : "");
+  try {
+    const answer = await request(path, params, apiKey, points);
+    tell("YouTube", `${what}: ${answer.items?.length ?? 0} found, ${pointsUsed().toLocaleString("en-US")} of ${DAILY_POINTS.toLocaleString("en-US")} points used today`);
+    return answer;
+  } catch (err) {
+    tell("YouTube", `${what}: ${err.message}`, "bad");
+    throw err;
+  }
+}
+
+async function request(path, params, apiKey, points) {
   if (!apiKey) throw new Error("Add your YouTube key in Settings first.");
   const url = new URL(API + path);
   for (const [name, value] of Object.entries({ ...params, key: apiKey })) if (value != null) url.searchParams.set(name, value);

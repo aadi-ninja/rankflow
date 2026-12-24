@@ -7,7 +7,7 @@ export default function LoginPage() {
   return (
     <main className="relative min-h-dvh grid place-items-center overflow-hidden p-5">
       <p className="rank absolute inset-x-0 bottom-[8vh] flex items-end justify-center gap-[1.5vw] whitespace-nowrap text-mark select-none" aria-hidden="true">
-        {[5, 4, 3, 2, 1].map((n, i) => <span key={n} style={{ fontSize: `${17 + i * 6}vw`, opacity: 0.35 + i * 0.16 }}>{n}</span>)}
+        {[5, 4, 3, 2, 1].map((n, i) => <span key={n} style={{ fontSize: `${17 + i * 6}vw`, opacity: 0.35 + i * 0.16, textShadow: "0 0 0.3em rgb(255 217 26 / 0.18)" }}>{n}</span>)}
       </p>
       <div className="float relative w-full max-w-[420px] rounded-[30px] px-9 py-11 text-center">
         <h1 className="title !text-[50px]">RankFlow</h1>

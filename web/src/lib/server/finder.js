@@ -8,6 +8,7 @@ import { cpus } from "os";
 import path from "path";
 import { probe, run } from "../../../engine/splitter.mjs";
 import { DATA } from "./store";
+import { log, since } from "./log";
 import { ytDlp } from "./ytdlp";
 
 const FOLDER = path.join(DATA, "finder");
@@ -83,9 +84,10 @@ export function openVideo(url) {
   if (known && known.state !== "failed") return key;
   const video = { url: cleanLink(url), state: "waiting", percent: null, error: null, info: null, frames: null };
   videos.set(key, video);
+  const start = Date.now();
   video.done = work(key, video).then(
-    () => { video.state = "ready"; },
-    (err) => { video.state = "failed"; video.error = err.message; }
+    () => { video.state = "ready"; log("Clip Finder", `${video.info.clips.length} clips in ${since(start)}: ${video.info.title || video.url}`, "good"); },
+    (err) => { video.state = "failed"; video.error = err.message; log("Clip Finder", `${err.message} ${video.url}`, "bad"); }
   );
   return key;
 }
@@ -202,7 +204,7 @@ function comparePair(a, b) {
   Promise.all([framesOf(x), framesOf(y)])
     .then(([left, right]) => inBackground("match", { a: left, b: right }))
     .then((found) => { pair.shared = found.map((f) => ({ a: { key: x, clip: f.a }, b: { key: y, clip: f.b }, score: f.score })); })
-    .catch((err) => { console.error("[Clip Finder]", err.message); pairs.delete(name); })
+    .catch((err) => { log("Clip Finder", `comparing two videos failed: ${err.message}`, "bad"); pairs.delete(name); })
     .finally(() => { pair.state = "ready"; });
   return pair;
 }

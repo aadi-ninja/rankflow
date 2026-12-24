@@ -103,7 +103,8 @@ function KeyForm({ label, saved, onSave, canRemove }) {
     setBusy(true);
     setProblem("");
     try {
-      await onSave(next);
+      const problem = await onSave(next);
+      if (problem) setProblem(`The key is saved, so you do not have to paste it again. ${problem}`);
       setValue("");
       toast(next ? "Key saved." : "Key removed.");
     } catch (err) {

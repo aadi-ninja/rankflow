@@ -1,8 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useAmbient } from "@/components/Ambient";
-import { Empty, Icon, PageHead, Picture, Spinner, formatNumber, plural, timeAgo, useToast } from "@/components/ui";
+import { Empty, Icon, PageHead, Glow, Picture, Spinner, formatNumber, plural, timeAgo, useToast } from "@/components/ui";
 import { useApp } from "@/lib/app";
 import { askFinder, loadEarly } from "@/lib/finder";
 import { saveClip, useLibrary } from "@/lib/library";
@@ -183,7 +182,6 @@ function Results({ job, notes, change, active, onRetry, onBack }) {
   const next = (fresh.length ? fresh : open).slice(0, LENS_AT_ONCE);
   const markOpened = (ids) => change((r) => ({ opened: [...new Set([...r.opened, ...ids])] }));
   const first = job.videos.find((v) => v.info)?.info.title;
-  useAmbient(active, youtubePicture(job.videos[0]?.url));
 
   const lensUrl = (clip, wait = 0) => {
     const { picture = 0, noList } = chosen[clip.id] || {};
@@ -289,6 +287,8 @@ function ClipCard({ clip, total, active, hasKey, lens, opened, onLens, topic, ch
 
   return (
     <article className={done ? "opacity-45 hover:opacity-100 focus-within:opacity-100 transition-opacity" : ""}>
+      <div className="relative">
+      <Glow src={pictureUrl(picture, "&small=1")} />
       <div className="shot !aspect-[4/5]" onMouseEnter={() => setPlaying(true)} onMouseLeave={() => setPlaying(false)}>
         <Picture src={pictureUrl(picture, `&small=1${choice.noList ? "&nolist=1" : ""}`)} alt={`Clip at ${clock(clip.start)}`} />
         {playing && active && (
@@ -304,6 +304,7 @@ function ClipCard({ clip, total, active, hasKey, lens, opened, onLens, topic, ch
           className={`absolute z-[1] right-2 top-2 grid place-items-center w-8 h-8 rounded-full ${done ? "bg-mark text-ink" : "bg-[rgb(18_18_20/0.74)] text-text hover:bg-black"}`}
           onClick={() => onDone(!done)} aria-pressed={done} aria-label={done ? "Not finished yet" : "Mark as finished"} title={done ? "Finished" : "Mark as finished"}
         ><Icon name="check" size={16} /></button>
+      </div>
       </div>
 
       {clip.pictures.length > 1 && (

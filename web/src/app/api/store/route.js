@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { refuseOthers } from "@/lib/server/local";
+import { log } from "@/lib/server/log";
 import { readStore, writeStore } from "@/lib/server/store";
 import { LIMIT, checkKey, isUsable, visionUsed } from "@/lib/server/vision";
 
@@ -22,12 +23,14 @@ export async function PUT(request) {
   if (name === "visionKey") {
     // The key stays on the server side and is never sent back to the page
     const key = String(value || "").trim();
-    const problem = key ? await checkKey(key) : null;
-    if (problem) return NextResponse.json({ error: problem }, { status: 400 });
+    const { problem, keep } = key ? await checkKey(key) : {};
+    if (problem && !keep) return NextResponse.json({ error: problem }, { status: 400 });
     await writeStore("secrets", { ...(await readStore("secrets", {})), vision: key });
-    return NextResponse.json({ ok: true });
+    log("Settings", key ? "Google Vision key saved" : "Google Vision key removed");
+    return NextResponse.json({ ok: true, problem });
   }
   if (!NAMES.includes(name)) return NextResponse.json({ error: "Unknown list" }, { status: 400 });
   await writeStore(name, value);
+  log("Saved", name, "quiet");
   return NextResponse.json({ ok: true });
 }

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { log } from "@/lib/server/log";
 import { isKey, picture, remember } from "@/lib/server/finder";
 
 /** GET ?key=&at=SECONDS&small=1&nolist=1  a picture without title and black bars */
@@ -11,7 +12,7 @@ export async function GET(request) {
     const image = await picture(key, at, { small: searchParams.has("small"), withoutList: searchParams.has("nolist") });
     return new NextResponse(image, { headers: { "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=604800, immutable" } });
   } catch (err) {
-    console.error("[Clip Finder] picture:", err.message);
+    log("Clip Finder", `a picture failed: ${err.message}`, "bad");
     return new NextResponse(null, { status: 500 });
   }
 }

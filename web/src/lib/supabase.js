@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { tell } from './tell';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
@@ -10,8 +11,17 @@ export const supabase = supabaseUrl && supabaseAnonKey
         persistSession: true,
         detectSessionInUrl: true,
       },
+      global: { fetch: askDatabase },
     })
   : null;
+
+/** Shows in the black window when the database or the login has a problem. */
+async function askDatabase(address, options) {
+  const what = `${options?.method || "GET"} ${new URL(address?.url || address).pathname.replace(/^\/rest\/v1\//, "")}`;
+  const res = await fetch(address, options).catch((err) => { tell("Database", `${what}: no answer. ${err.message}`, "bad"); throw err; });
+  if (!res.ok) res.clone().text().then((text) => tell("Database", `${what}: ${res.status} ${text}`, "bad"), () => {});
+  return res;
+}
 
 // Clear any stale/corrupted auth data on load to prevent 429 retry loops
 if (typeof window !== 'undefined' && supabase) {

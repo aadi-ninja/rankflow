@@ -1,5 +1,6 @@
 // Keeps Google Vision free. Google gives 1,000 searches a month and charges
 // after that, so RankFlow stops at 900. On purpose there is no setting for it.
+import { log } from "./log";
 import { readStore, writeStore } from "./store";
 
 export const LIMIT = 900;
@@ -32,6 +33,7 @@ export function countSearch() {
     });
     if (now.used >= LIMIT) throw new Error(`All ${LIMIT} free searches of this month are used. RankFlow stopped, so nothing costs money. Google Lens still works.`);
     await writeStore("vision", { month: now.month, used: now.used + 1 });
+    log("Google", `picture search ${now.used + 1} of ${LIMIT} this month`);
     return now.used + 1;
   });
 }
@@ -52,6 +54,7 @@ export function explain(error) {
   if (reason === "SERVICE_DISABLED") return "The Cloud Vision API is not turned on in the project of this key. Turn it on, wait two minutes and try again.";
   if (reason === "API_KEY_SERVICE_BLOCKED") return "This key is not allowed to use the Cloud Vision API. Open the key in Google Cloud and add it under API restrictions.";
   if (/^API_KEY_.*_BLOCKED$/.test(reason)) return "This key only works for certain websites or programs. Open the key in Google Cloud and set Application restrictions to None.";
+  if (reason === "ACCESS_DENIED" || reason === "CONSUMER_SUSPENDED") return "Google knows this key, but blocks the account it belongs to. Open Billing in Google Cloud and look for a red bar that asks you to verify the account.";
   if (reason === "BILLING_DISABLED" || /billing/i.test(error?.message)) return "Google has not opened your account yet. Finish the check in the red bar on the Billing page in Google Cloud. RankFlow stays inside the free searches.";
   return error?.message || "Google did not answer. Try again.";
 }
@@ -64,17 +67,23 @@ export async function askGoogle(key, requests) {
     signal: AbortSignal.timeout(30000),
   }).catch(() => null);
   const body = await res?.json().catch(() => null);
-  return { ok: !!res?.ok, body };
+  const reason = body?.error?.details?.find((d) => d.reason)?.reason;
+  if (!res) log("Google", "did not answer", "bad");
+  else if (!res.ok && (reason || requests.length)) log("Google", `refused: ${res.status} ${reason || ""} ${body?.error?.message || ""}`, "bad");
+  return { ok: !!res?.ok, status: res?.status, body };
 }
 
-/** Says what is wrong with a key, or null. Sends no picture, so it is not a search. */
+/**
+ * Says what is wrong with a key. Sends no picture, so it is not a search.
+ * keep: the key itself is right and works once the account at Google is ready.
+ */
 export async function checkKey(key) {
   const wrong = wrongKind(key);
-  if (wrong) return wrong;
-  const { ok, body } = await askGoogle(key, []);
+  if (wrong) return { problem: wrong };
+  const { ok, status, body } = await askGoogle(key, []);
   // Google may dislike the empty question, but that means it accepted the key
-  if (ok || (body?.error?.status === "INVALID_ARGUMENT" && !body.error.details?.some((d) => d.reason))) return null;
-  return explain(body?.error);
+  if (ok || (body?.error?.status === "INVALID_ARGUMENT" && !body.error.details?.some((d) => d.reason))) return {};
+  return { problem: explain(body?.error), keep: status === 403 };
 }
 
 const answers = () => readStore("vision-answers", {}).catch(() => ({}));

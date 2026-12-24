@@ -1,5 +1,6 @@
 "use client";
 
+import { tell, watchErrors } from "@/lib/tell";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 
 const PATHS = {
@@ -77,18 +78,35 @@ export function Empty({ title, text, children }) {
   );
 }
 
-export function Picture({ src, alt = "", eager }) {
+// YouTube has the same picture four times as large
+const larger = (src) => (/^https:\/\/i\.ytimg\.com\/vi\/[\w-]{11}\/hqdefault\.jpg$/.test(src) ? src.replace("hqdefault", "hq720") : null);
+
+/** With "large" the small picture shows at once and the sharp one covers it as soon as it is there. */
+export function Picture({ src, alt = "", eager, large }) {
   const [broken, setBroken] = useState(null);
+  const [sharp, setSharp] = useState(null);
   if (!src || broken === src) return <span className="absolute inset-0 grid place-items-center text-muted"><Icon name="play" size={26} /></span>;
-  // eslint-disable-next-line @next/next/no-img-element
-  return <img src={src} alt={alt} loading={eager ? "eager" : "lazy"} decoding="async" referrerPolicy="no-referrer" onError={() => setBroken(src)} />;
+  const big = large ? larger(src) : null;
+  const how = { loading: eager ? "eager" : "lazy", decoding: "async", referrerPolicy: "no-referrer" };
+  /* eslint-disable @next/next/no-img-element */
+  return (
+    <>
+      <img src={src} alt={alt} {...how} onError={() => setBroken(src)} />
+      {/* YouTube sends a tiny grey picture when it has no large one */}
+      {big && <img src={big} alt="" {...how} style={{ opacity: sharp === big ? 1 : 0 }} onLoad={(e) => { if (e.target.naturalWidth > 120) setSharp(big); }} />}
+    </>
+  );
 }
+
+/** The light a picture gives off: the same picture, soft, behind it. Goes next to it in a "relative" box. */
+export const Glow = ({ src, className = "" }) => (src ? <img src={src} alt="" aria-hidden="true" loading="lazy" decoding="async" referrerPolicy="no-referrer" className={`glow ${className}`} onError={(e) => { e.target.hidden = true; }} /> : null);
+/* eslint-enable @next/next/no-img-element */
 
 /** A YouTube video as a card. With onPick the picture selects it instead of opening it. */
 export function VideoCard({ video, badge, picked, onPick, children }) {
   const picture = (
     <>
-      <Picture src={video.thumbnail} />
+      <Picture src={video.thumbnail} large />
       {/* At the bottom, because ranking videos have their title at the top */}
       {badge && <span className="on-shot left-2 bottom-9 !bg-mark text-ink">{badge}</span>}
       <span className="on-shot left-2 bottom-2">{formatNumber(video.views)} views</span>
@@ -101,9 +119,12 @@ export function VideoCard({ video, badge, picked, onPick, children }) {
   );
   return (
     <article className="min-w-0">
+      <div className="relative">
+      <Glow src={video.thumbnail} />
       {onPick
         ? <button type="button" className="shot" aria-pressed={!!picked} aria-label={`Pick ${video.title}`} onClick={onPick} style={picked ? { boxShadow: "0 0 0 3px var(--color-mark), 0 12px 32px -10px rgb(255 217 26 / 0.5)" } : undefined}>{picture}</button>
         : <a className="shot" href={video.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${video.title} on YouTube`}>{picture}</a>}
+      </div>
       <h3 className="mt-2.5 text-[14px] font-semibold leading-snug line-clamp-2" title={video.title}>{video.title}</h3>
       <p className="small text-muted mt-0.5 truncate">{[video.channelTitle, timeAgo(video.publishedAt)].filter(Boolean).join(", ")}</p>
       {children}
@@ -146,9 +167,11 @@ export function ToastProvider({ children }) {
   const timer = useRef(null);
   const show = useCallback((text, bad = false) => {
     clearTimeout(timer.current);
+    if (bad) tell("Page", text, "bad");
     setToast({ text, bad });
     timer.current = setTimeout(() => setToast(null), bad ? 8000 : 4000);
   }, []);
+  useEffect(watchErrors, []);
   return (
     <ToastContext.Provider value={show}>
       {children}

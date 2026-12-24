@@ -2,8 +2,7 @@
 
 import { useMemo, useState } from "react";
 import NeedKey from "@/components/NeedKey";
-import { useAmbient } from "@/components/Ambient";
-import { Choices, Empty, Icon, PageHead, Picture, Spinner, VideoCard, formatNumber, plural, useToast } from "@/components/ui";
+import { Choices, Empty, Icon, PageHead, Glow, Picture, Spinner, VideoCard, formatNumber, plural, useToast } from "@/components/ui";
 import { useApp } from "@/lib/app";
 import { daysOld, groupTopics, growth, lastMonth, refreshUploads, uploadsOf, withTimes } from "@/lib/radar";
 import { useStore } from "@/lib/useStore";
@@ -48,7 +47,6 @@ export default function Channels({ active }) {
 
   const videos = useMemo(() => uploadsOf(list, uploads || {}), [list, uploads]);
   const top = useMemo(() => [...videos].filter((v) => daysOld(v.publishedAt) < 30).sort((a, b) => b.views - a.views)[0], [videos]);
-  useAmbient(active, top?.thumbnail);
   const winners = useMemo(() => videos.filter((v) => v.times >= 2).sort((a, b) => b.times - a.times).slice(0, 12), [videos]);
   // Topics with at least two videos, so one lucky video does not decide
   const topics = useMemo(() => groupTopics([...videos].sort((a, b) => b.views - a.views)).filter((g) => g.videos.length >= 2 && g.videos.every((v) => v.times != null))
@@ -126,7 +124,7 @@ function ChannelRow({ channel: c, saved, onRemove }) {
   const since = more && new Date(more.since).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
   return (
     <li className="panel flex flex-wrap items-center gap-x-5 gap-y-4 p-4 sm:pl-5">
-      <span className="relative w-14 h-14 rounded-full overflow-hidden bg-raised flex-none ring-1 ring-white/25 [&>img]:w-full [&>img]:h-full"><Picture src={c.picture} /></span>
+      <span className="relative flex-none"><Glow src={c.picture} className="glow-round" /><span className="relative block w-14 h-14 rounded-full overflow-hidden bg-raised ring-1 ring-white/25 [&>img]:w-full [&>img]:h-full"><Picture src={c.picture} /></span></span>
       <span className="min-w-0 flex-1 basis-40">
         <a className="heading truncate block hover:text-mark" href={`https://www.youtube.com/channel/${c.id}/shorts`} target="_blank" rel="noopener noreferrer">{c.title}</a>
         <span className="small text-muted num">{c.subscribers != null && `${formatNumber(c.subscribers)} subscribers`}</span>
