@@ -2,6 +2,7 @@
 
 // Where the picture of a clip comes from: the database, or RankFlow on this computer,
 // which asks the site for it. Every picture is loaded once and then stays in this browser.
+import { own } from "./own";
 import { supabase } from "./supabase";
 
 const SHELF = "rankflow-pictures";
@@ -17,14 +18,14 @@ const shelf = () => (typeof caches === "undefined" ? null : caches.open(SHELF).c
 async function loadWaiting() {
   const group = waiting.splice(0, 6);
   if (waiting.length) setTimeout(loadWaiting, 0);
-  const { data } = await supabase.from("clips").select("id,thumbnail_url").in("id", group.map((w) => w.id));
+  const { data, error } = await supabase.from("clips").select("id,thumbnail_url").in("id", group.map((w) => w.id));
   const found = new Map((data || []).map((c) => [c.id, c.thumbnail_url]));
-  group.forEach((w) => w.resolve(found.get(w.id) || null));
+  group.forEach((w) => (error ? w.reject(new Error(error.message)) : w.resolve(found.get(w.id) || null)));
 }
 
-const askDatabase = (id) => new Promise((resolve) => {
+const askDatabase = (id) => new Promise((resolve, reject) => {
   if (!waiting.length) setTimeout(loadWaiting, 20);
-  waiting.push({ id, resolve });
+  waiting.push({ id, resolve, reject });
 });
 
 /** Some clips keep their whole picture in the database. */
@@ -43,16 +44,16 @@ async function fromDatabase(id) {
 async function fromSite({ picture, video_url }, signal) {
   const link = picture === "saved" ? "" : picture || "";
   while (!signal.aborted) {
-    const res = await fetch(`/api/thumbnail?${new URLSearchParams({ url: link, video: video_url })}`, { signal });
+    const res = await own(`/api/thumbnail?${new URLSearchParams({ url: link, video: video_url })}`, { signal });
     if (res.status !== 202) return res.ok ? res.blob() : null;
     await new Promise((r) => setTimeout(r, 1000 * (Number(res.headers.get("Retry-After")) || 3)));
   }
 }
 
-/** Resolves with an address for <img>, or null if there is no picture. */
+/** Resolves with an address for <img>, or null if there is no picture. Fails without a connection, and works again later. */
 export async function pictureOf(clip, signal) {
   if (!known.has(clip.id)) {
-    const blob = (clip.picture === "saved" && (await fromDatabase(clip.id).catch(() => null))) || (await fromSite(clip, signal));
+    const blob = (clip.picture === "saved" && (await fromDatabase(clip.id))) || (await fromSite(clip, signal));
     if (!signal.aborted) known.set(clip.id, blob ? URL.createObjectURL(blob) : null);
   }
   return known.get(clip.id);

@@ -84,7 +84,7 @@ export async function sendMorning(givenKey, { tellFailure = false } = {}) {
     if (Object.keys(newOnes).length) await writeStore("searches", { ...(await readStore("searches", {})), ...newOnes });
     if (newOnes[30]) await writeStore("today", { ...(await readStore("today", null)), day: new Date().toLocaleDateString("en-CA"), at: Date.now() });
 
-    const items = pickMorning({ channels, uploads: allUploads, search: now.value?.found });
+    const items = pickMorning({ channels, uploads: allUploads, search: now.value?.found }).filter(isVideo);
     if (!items.length) throw new Error("Nothing is clearly going viral this morning.");
     const title = "Going viral this morning";
     await change({ last: { at: Date.now(), title, items, error: null } });
@@ -105,6 +105,7 @@ export async function sendMorning(givenKey, { tellFailure = false } = {}) {
 
 const days = (n) => `${n} day${n === 1 ? "" : "s"}`;
 const speed = (i) => (i.rival ? `+${formatViews(i.perDay)} a day` : `${formatViews(i.views)} in ${days(i.days)}`);
+const isVideo = (i) => i.url?.startsWith("https://www.youtube.com/"); // the message opens these links with one click
 const line = (i) => `${i.topic}: ${speed(i)} (${i.channel})${i.made ? `. You made this ${days(i.made)} ago` : ""}`;
 
 async function send({ title, items, phone: name }) {

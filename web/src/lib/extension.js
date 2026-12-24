@@ -3,6 +3,7 @@
 // Connects the Chrome extension: gives it the key of whoever is signed in, through
 // extension/content-rankflow.js. Nobody has to copy anything.
 import { useEffect } from "react";
+import { own } from "./own";
 import { makeShared } from "./shared";
 import { supabase } from "./supabase";
 
@@ -11,12 +12,14 @@ const nothing = { state: "looking", folder: null, newest: null, key: null, error
 const extension = makeShared(nothing);
 const { get, set } = extension;
 let account = null;
+let askedAt = 0;
 
 const greet = () => get().key && window.postMessage({ to: "rankflow-extension", key: get().key, account, newest: get().newest }, location.origin);
 
 async function connect(userId) {
   account = userId;
-  const setup = await fetch("/api/setup").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  askedAt = Date.now();
+  const setup = await own("/api/setup").then((r) => (r.ok ? r.json() : null)).catch(() => null);
   const row = (columns) => supabase.from("settings").select(columns).eq("id", userId).maybeSingle();
   // Without database/2-team.sql there are no own keys yet: then the id of the user is the key
   const mine = async () => {
@@ -32,7 +35,8 @@ async function connect(userId) {
     ({ data } = await mine());
   }
   if (account !== userId) return;
-  set({ folder: setup?.folder, newest: setup?.version, key: data?.extension_key || null });
+  if (error || !setup) return void setTimeout(() => { if (account === userId) connect(userId); }, 5000); // no internet yet
+  set({ folder: setup.folder, newest: setup.version, key: data?.extension_key || null });
   greet();
   // Without an answer there is no extension on this page
   setTimeout(() => { if (get().state === "looking") set({ state: data?.extension_synced ? "old" : "missing" }); }, 1500);
@@ -44,13 +48,21 @@ function listen({ source, origin, data }) {
   else set({ state: data.updating ? "updating" : data.linked ? "connected" : get().state, error: data.error || null });
 }
 
+// This page may stay open for days, and database/3-lock.sql gives out new keys
+const connectAgain = () => { if (account && Date.now() - askedAt > 60000) connect(account); };
+
 /** Used once, by the page around all others. */
 export function useConnect(userId) {
   useEffect(() => {
     if (!userId || !supabase) return;
     window.addEventListener("message", listen);
+    window.addEventListener("focus", connectAgain);
     connect(userId);
-    return () => window.removeEventListener("message", listen);
+    return () => {
+      account = null;
+      window.removeEventListener("message", listen);
+      window.removeEventListener("focus", connectAgain);
+    };
   }, [userId]);
 }
 

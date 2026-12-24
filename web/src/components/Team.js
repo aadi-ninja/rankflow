@@ -16,7 +16,7 @@ export function Face({ person, size = 22 }) {
   return (
     <span className="flex-none grid place-items-center overflow-hidden rounded-full font-bold" aria-hidden="true" style={{ width: size, height: size, fontSize: size * 0.5, background: `hsl(${hue} 70% 72%)`, color: "#111" }}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      {person?.picture && !broken ? <img src={person.picture} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" onError={() => setBroken(true)} /> : (person?.name || "?")[0].toUpperCase()}
+      {person?.picture && !broken ? <img src={person.picture} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" onError={() => setBroken(true)} /> : [...(person?.name || "?")][0].toUpperCase()}
     </span>
   );
 }

@@ -29,7 +29,7 @@ try {
     server = spawn(process.execPath, [path.join(WEB, "node_modules", "next", "dist", "bin", "next"), "start", "-p", port, "-H", "localhost"], { cwd: WEB, stdio: "ignore", windowsHide: true });
     for (let i = 0; i < 120 && !(await isRankFlow(port)); i++) await wait(250);
   }
-  if (!(await ask(port))) { await wait(60000); await ask(port, true); }
+  if (!(await ask(port).catch((err) => note(err.message)))) { await wait(60000); await ask(port, true); }
 } catch (err) {
   note(err.message);
 } finally {

@@ -14,7 +14,7 @@ const middle = (numbers) => {
 };
 const log = (views) => Math.log10(Math.max(1, views));
 
-/** How often a difference this large comes up when the Shorts are shuffled. */
+/** How often a difference this large comes up when the Shorts are shuffled. Stops early when it is clearly luck. */
 function luck(a, b) {
   const all = [...a, ...b];
   const found = Math.abs(middle(a) - middle(b));
@@ -22,7 +22,7 @@ function luck(a, b) {
   const random = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
   let as = 0;
   const TRIES = 1000;
-  for (let n = 0; n < TRIES; n++) {
+  for (let n = 0; n < TRIES && as <= TRIES * CHANCE; n++) {
     for (let i = 0; i < a.length; i++) {
       const j = i + Math.floor(random() * (all.length - i));
       [all[i], all[j]] = [all[j], all[i]];
@@ -35,7 +35,7 @@ function luck(a, b) {
 // ── Series: "Part 2", "P3" ──
 const partOf = (title) => Number(title.match(/\b(?:part|pt|p)[\s.-]*(\d{1,2})\b/i)?.[1]) || 1;
 const seriesName = (title) => {
-  const name = topicName(title.replace(/\b(?:part|pt|p)[\s.-]*\d{1,2}\b/gi, " "));
+  const name = topicName(title.replace(/\b(?:part|pt|p)[\s.-]*\d{1,2}\b/gi, " ")) || "Video"; // some are only called "Part 2"
   const short = name.replace(/^(best|funniest|funny|most|craziest|cutest)( of)? (?=\S+ \S)/i, "");
   return short[0].toUpperCase() + short.slice(1);
 };

@@ -12,9 +12,15 @@ const clean = (title) => String(title || "").toLowerCase().replace(/#\S+/g, " ")
 
 const single = (word) => word.replace(/ies$/, "y").replace(/(ss|us|is)$/, "$1").replace(/([^su])s$/, "$1");
 
+const known = new Map(); // the pages compare the same titles again and again
+
 /** The words that say what it is about: ["cat"] */
 export function topicWords(title) {
-  return [...new Set(clean(title).split(" ").filter((w) => w.length > 1 && !FILLER.has(w)).map(single))];
+  if (!known.has(title)) {
+    if (known.size > 10000) known.clear();
+    known.set(title, Object.freeze([...new Set(clean(title).split(" ").filter((w) => w.length > 1 && !FILLER.has(w)).map(single))]));
+  }
+  return known.get(title);
 }
 
 /** A readable topic: "Funniest cats" */

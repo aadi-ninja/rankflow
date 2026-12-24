@@ -51,9 +51,13 @@ export function uploadsOf(channels, uploads) {
 /** When a topic was last made on one of my channels, or null. */
 export function madeBefore(topic, channels, uploads) {
   const words = topicWords(topic);
-  return uploadsOf(channels.filter((c) => c.mine), uploads)
-    .filter((v) => sameTopic(words, topicWords(v.title)))
-    .sort((a, b) => new Date(b.publishedAt) - new Date(a.publishedAt))[0] || null;
+  let last = null;
+  for (const c of channels.filter((o) => o.mine)) {
+    for (const v of uploads[c.id]?.videos || []) {
+      if ((!last || v.publishedAt > last.publishedAt) && sameTopic(words, topicWords(v.title))) last = { ...v, channelTitle: c.title };
+    }
+  }
+  return last;
 }
 
 /** Puts videos about the same topic together. */

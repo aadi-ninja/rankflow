@@ -14,7 +14,7 @@ export async function fetchMarket(days, apiKey, { deep = false } = {}) {
   const answers = await Promise.allSettled((deep ? DEEP : QUICK).map((q) => searchVideos({ q, days }, apiKey)));
   const ids = answers.flatMap((a) => (a.status === "fulfilled" ? a.value : []));
   const failed = answers.filter((a) => a.status === "rejected");
-  if (!ids.length && failed.length) throw failed[0].reason;
+  if (failed.length > answers.length / 2) throw failed[0].reason; // the list from before is better than a few leftovers
   const videos = await getVideos(ids, apiKey);
   const channels = await getChannels(videos.map((v) => v.channelId), apiKey);
   return { found: { videos, channels: Object.fromEntries(channels.map((c) => [c.id, c])) }, missed: failed.length };

@@ -63,7 +63,8 @@ export default function Plan() {
                         {warn && <p className="small text-mark mt-1">{warn}</p>}
                         <div className="flex flex-wrap gap-2 mt-3">
                           {mine.length > 0 && (
-                            <select className="field !min-h-[34px] !text-[13px] max-w-[150px]" aria-label="Channel" value={p.channelId || ""} onChange={(e) => update(p.id, { channelId: e.target.value })}>
+                            <select className="field !min-h-[34px] !text-[13px] max-w-[150px]" aria-label="Channel" value={mine.some((c) => c.id === p.channelId) ? p.channelId : ""} onChange={(e) => update(p.id, { channelId: e.target.value })}>
+                              {!mine.some((c) => c.id === p.channelId) && <option value="">Which channel?</option>}
                               {mine.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
                             </select>
                           )}

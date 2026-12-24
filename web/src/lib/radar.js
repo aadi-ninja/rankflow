@@ -10,8 +10,9 @@ import { getVideos, searchVideos } from "./youtube";
 function keepSearch(name, value) {
   setStore("searches", (all) => {
     // Old topic lookups go away by themselves
-    const kept = Object.entries(all).filter(([key, s]) => !key.startsWith("topic:") || Date.now() - s.at < 3 * DAY).slice(-60);
-    return { ...Object.fromEntries(kept), [name]: { at: Date.now(), ...value } };
+    const isTopic = ([key]) => key.startsWith("topic:");
+    const topics = Object.entries(all).filter(isTopic).filter(([, s]) => Date.now() - s.at < 3 * DAY).slice(-60);
+    return { ...Object.fromEntries([...Object.entries(all).filter((e) => !isTopic(e)), ...topics]), [name]: { at: Date.now(), ...value } };
   });
 }
 
@@ -24,7 +25,7 @@ export async function searchMarket(days, apiKey, options) {
 
 /** Ranking videos about one topic, from the last months. */
 export async function searchTopic(topic, apiKey) {
-  const name = `topic:${topicWords(topic).sort().join(" ") || topic.toLowerCase()}`;
+  const name = `topic:${[...topicWords(topic)].sort().join(" ") || topic.toLowerCase()}`;
   const saved = getStore("searches")?.[name];
   if (saved && Date.now() - saved.at < DAY / 2) return saved.videos;
   const videos = await getVideos(await searchVideos({ q: `ranking ${topic}`, days: 120, max: 30 }, apiKey), apiKey);

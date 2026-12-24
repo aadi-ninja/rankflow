@@ -19,17 +19,20 @@ export default function Today({ active }) {
   const [uploads] = useStore("uploads");
   const [plan] = useStore("plan");
   const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState(null);
   const started = useRef(null);
   const ready = channels !== null;
 
   // One search a day (800 of the 10,000 free points), then the list is made from it
   const search = useCallback(async () => {
     setBusy(true);
+    setProblem(null);
     try {
-      await searchMarket(30, apiKey);
-      setSaved({ day: dayName(), at: Date.now() });
+      const { missed } = await searchMarket(30, apiKey);
+      setSaved((now) => ({ ...now, day: dayName(), at: Date.now() }));
+      if (missed) toast(`${missed} of the searches did not work, so a topic may be missing.`, true);
     } catch (err) {
-      toast(err.message, true);
+      setProblem(err.message);
     } finally {
       setBusy(false);
     }
@@ -41,7 +44,8 @@ export default function Today({ active }) {
     queueMicrotask(search);
   }, [apiKey, ready, saved, search]);
 
-  const topics = useMemo(() => (ready ? pickToday({ search: searches["30"], channels, uploads }) : []), [ready, searches, channels, uploads]);
+  const month = searches?.["30"];
+  const topics = useMemo(() => (ready ? pickToday({ search: month, channels, uploads }) : []), [ready, month, channels, uploads]);
   const rivals = useMemo(() => (ready
     ? uploadsOf(channels.filter((c) => !c.mine), uploads).filter((v) => v.times >= 2 && daysOld(v.publishedAt) < 10).sort((a, b) => b.times - a.times).slice(0, 6)
     : []), [ready, channels, uploads]);
@@ -52,6 +56,7 @@ export default function Today({ active }) {
       <PageHead title="Five topics for today" text={saved?.at ? `Checked ${timeAgo(saved.at)}. Topics you made lately come last.` : undefined}>
         {apiKey && <button className="btn" onClick={search} disabled={busy}>{busy ? <Spinner /> : <Icon name="refresh" />}Check again</button>}
       </PageHead>
+      {problem && <p className="note note-bad mb-5 flex items-center justify-between gap-4" role="alert">{problem}<button className="btn btn-small" onClick={search}>Try again</button></p>}
 
       {keyLoaded && !apiKey ? <NeedKey /> : topics.length ? (
         <ol className="grid gap-3">
@@ -73,7 +78,7 @@ export default function Today({ active }) {
             </li>
           ))}
         </ol>
-      ) : busy || !ready || !keyLoaded || (apiKey && saved?.day !== dayName()) ? (
+      ) : problem ? null : busy || !ready || !keyLoaded || (apiKey && saved?.day !== dayName()) ? (
         <div className="grid gap-3" aria-hidden="true">{Array.from({ length: 5 }, (_, i) => <div key={i} className="loading rounded-[22px] h-[181px]" />)}</div>
       ) : (
         <Empty title="Nothing stands out today" text="Watch more rival channels, or look through all results yourself.">
