@@ -6,6 +6,7 @@ import path from "path";
 import { Readable } from "stream";
 import { pipeline } from "stream/promises";
 import { detectPlatform } from "@/lib/platforms";
+import { inLine } from "@/lib/server/lanes";
 import { refuseOthers } from "@/lib/server/local";
 import { log, since } from "@/lib/server/log";
 import { ytDlp } from "@/lib/server/ytdlp";
@@ -29,19 +30,10 @@ const HANDLERS = {
   Facebook: downloadWithYtDlp,
 };
 
-// How many downloads run at once, and the pause between two starts. TikWM allows
-// one request per second. Instagram uses the login in cookies.txt, and too many
-// requests at once could get that account blocked.
-const LANES = {
-  TikTok: { max: 8, gapMs: 1200 },
-  Instagram: { max: 1, gapMs: 1000 },
-  other: { max: 8, gapMs: 0 },
-};
-
 const KEEP_FILES_MS = 30 * 60 * 1000; // for finished clips nobody picked up
 
 // Kept on globalThis, because Next.js may load this file more than once
-const { jobs, lanes } = (globalThis.rankflowDownloads ??= { jobs: new Map(), lanes: new Map() });
+const { jobs } = (globalThis.rankflowDownloads ??= { jobs: new Map() });
 
 /**
  * Downloads run on the server, so a page can start many at the same time
@@ -66,7 +58,7 @@ export async function POST(request) {
 
   const job = { state: "waiting", percent: null, error: null, file: null };
   jobs.set(id, job);
-  enqueue(LANES[platform] ? platform : "other", () => runJob(id, job, platform, url));
+  inLine(platform, () => runJob(id, job, platform, url));
   return NextResponse.json({ ok: true });
 }
 
@@ -119,28 +111,6 @@ async function runJob(id, job, platform, url) {
   setTimeout(() => {
     if (jobs.delete(id) && job.file) removeFolderOf(job.file);
   }, KEEP_FILES_MS).unref();
-}
-
-// Runs the downloads of a lane in the order they came in
-function enqueue(name, work) {
-  if (!lanes.has(name)) lanes.set(name, { queue: [], running: 0, nextStart: 0, timer: null });
-  lanes.get(name).queue.push(work);
-  startNext(name);
-}
-
-function startNext(name) {
-  const lane = lanes.get(name);
-  const { max, gapMs } = LANES[name];
-  while (lane.queue.length && lane.running < max) {
-    const wait = lane.nextStart - Date.now();
-    if (wait > 0) {
-      lane.timer ??= setTimeout(() => { lane.timer = null; startNext(name); }, wait);
-      return;
-    }
-    lane.nextStart = Date.now() + gapMs;
-    lane.running++;
-    lane.queue.shift()().finally(() => { lane.running--; startNext(name); });
-  }
 }
 
 // ── Sites ──

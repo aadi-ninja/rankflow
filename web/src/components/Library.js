@@ -132,7 +132,7 @@ function TopicCard({ topic, clips, people, userId, fresh, progress, onOpen, onDo
     <li ref={box} className="topic panel panel-link">
       <button className="topic-open" onClick={onOpen} aria-label={`Open ${topic.topic_name}`} />
       <div className="grid grid-cols-3 gap-1.5">
-        {[0, 1, 2].map((i) => <span key={i} className={`shot topic-shot ${i < count && !clips ? "loading" : ""}`}>{clips?.[i] && <ClipPicture clip={clips[i]} />}</span>)}
+        {[0, 1, 2].map((i) => <span key={i} className={`shot topic-shot ${i < count && !clips ? "loading" : ""}`}>{clips?.[i] && <ClipPicture key={clips[i].id} clip={clips[i]} />}</span>)}
         {!count && <span className="absolute inset-x-0 top-[66px] text-center small text-muted">No clips yet</span>}
         {fresh > 0 && <span className="on-shot left-5 top-5 !bg-mark text-ink">{fresh} new</span>}
       </div>

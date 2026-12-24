@@ -2,44 +2,43 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Face, Finders, firstName } from "@/components/Team";
-import { Confirm, Empty, Glow, Icon, LoadingShots, Picture, Spinner, formatNumber, plural, timeAgo, useToast } from "@/components/ui";
+import { Confirm, Empty, Icon, LoadingShots, Picture, Spinner, formatNumber, plural, timeAgo, useToast } from "@/components/ui";
 import { useApp } from "@/lib/app";
 import { deleteClips, deleteTopic, mayDelete } from "@/lib/library";
-import { savedPicture } from "@/lib/pictures";
+import { knownPicture, pictureOf } from "@/lib/pictures";
+import { detectPlatform } from "@/lib/platforms";
 import { isBusy, percentOf } from "@/lib/useDownloads";
 
 const COUNTED = { Instagram: "likes", Reddit: "upvotes" };
 
-// These sites often refuse to show their pictures on other websites
-const needsHelp = (url) => /tiktokcdn|cdninstagram|fbcdn\.net|redd\.it|redditmedia\.com/.test(url);
-const addressOf = (clip) => (clip.picture && (needsHelp(clip.picture) || /tiktok|instagram/i.test(clip.platform)) ? `/api/thumbnail?url=${encodeURIComponent(clip.picture)}` : clip.picture);
+// Older versions of the extension guessed the views of a TikTok from its likes, and
+// saved the title of the page instead of the text of the video
+const GUESSED_UNTIL = "2026-12-26";
+const countOf = ({ view_count, platform, created_at }) => (view_count ? `${platform === "TikTok" && created_at < GUESSED_UNTIL ? "about " : ""}${formatNumber(view_count)} ${COUNTED[platform] || "views"}` : "");
+const nameOf = ({ title, video_url }) => (/TikTok Search$|\) \| TikTok$|^TikTok - |^Untitled TikTok$/.test(title) ? video_url.match(/@[\w.-]+/)?.[0] : title) || "Untitled";
 
-/** The picture of a clip, from wherever it is kept. Loads when it comes near the screen. */
-export function ClipPicture({ clip, glow }) {
-  const inside = clip.picture === "saved";
-  const [found, setFound] = useState(null); // { id, src }
+// These sites often refuse to show their pictures on other websites, and their links stop working
+const needsHelp = ({ picture, platform }) => /tiktok|instagram/i.test(platform) || /^saved$|tiktokcdn|cdninstagram|fbcdn\.net|redd\.it|redditmedia\.com/.test(picture);
+
+/** The picture of a clip, from wherever it is kept. Loads when it comes near the screen. Needs key={clip.id}. */
+export function ClipPicture({ clip }) {
+  const { id, picture, platform, video_url } = clip;
+  const [src, setSrc] = useState(() => (needsHelp(clip) ? knownPicture(id) : picture)); // undefined while it loads
   const box = useRef(null);
+  const loading = src === undefined;
   useEffect(() => {
-    if (!inside) return;
-    let gone = false;
+    if (!loading) return;
+    const stop = new AbortController();
     const watch = new IntersectionObserver(([entry]) => {
       if (!entry.isIntersecting) return;
       watch.disconnect();
-      savedPicture(clip.id).then((src) => { if (!gone) setFound({ id: clip.id, src }); });
+      pictureOf({ id, picture, platform, video_url }, stop.signal).catch(() => null).then((found) => { if (!stop.signal.aborted) setSrc(found); });
     }, { rootMargin: "300px" });
     watch.observe(box.current);
-    return () => { gone = true; watch.disconnect(); };
-  }, [clip.id, inside]);
+    return () => { stop.abort(); watch.disconnect(); };
+  }, [loading, id, picture, platform, video_url]);
 
-  const ready = !inside || found?.id === clip.id;
-  const src = inside ? found?.src : addressOf(clip);
-  return (
-    <>
-      <span ref={box} className={`absolute inset-0 ${ready ? "" : "loading"}`} />
-      {ready && glow && <Glow src={src} />}
-      {ready && <Picture src={src} large />}
-    </>
-  );
+  return loading ? <span ref={box} className="absolute inset-0 loading" /> : <Picture src={src} large />;
 }
 
 export default function TopicPage({ topic, clips, people, downloads, onBack }) {
@@ -129,7 +128,7 @@ export default function TopicPage({ topic, clips, people, downloads, onBack }) {
 function Clip({ clip, number, status, person, mine, picked, onPick, onDownload, onDelete }) {
   const busy = isBusy(status);
   const failed = status?.state === "failed", done = status?.state === "done";
-  const name = clip.title || "Untitled";
+  const name = nameOf(clip);
   const inside = (
     <>
       <ClipPicture clip={clip} />
@@ -141,7 +140,7 @@ function Clip({ clip, number, status, person, mine, picked, onPick, onDownload, 
     <li className="clip min-w-0">
       <div className="relative">
         {picked === null
-          ? <a className="shot" href={clip.video_url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${name}`}>{inside}</a>
+          ? <a className="shot" href={detectPlatform(clip.video_url) ? clip.video_url : undefined} target="_blank" rel="noopener noreferrer" aria-label={`Open ${name}`}>{inside}</a>
           : (
             <button className="shot" aria-pressed={picked} aria-label={`Select ${name}`} onClick={onPick} style={picked ? { boxShadow: "0 0 0 3px var(--color-mark)" } : undefined}>
               {inside}
@@ -160,7 +159,7 @@ function Clip({ clip, number, status, person, mine, picked, onPick, onDownload, 
       <h2 className="mt-2.5 text-[14px] font-semibold leading-snug line-clamp-1" title={name}>{name}</h2>
       <p className="small text-muted num flex items-center gap-1.5 mt-1 min-w-0">
         {person && <><Face person={person} size={18} /><span className="truncate text-text">{mine ? "You" : firstName(person)}</span></>}
-        <span className="truncate">{clip.view_count ? `${formatNumber(clip.view_count)} ${COUNTED[clip.platform] || "views"}` : person ? "" : clip.platform}</span>
+        <span className="truncate">{countOf(clip) || (person ? "" : clip.platform)}</span>
       </p>
       {failed && <p className="small text-bad mt-1.5">{status.message}</p>}
     </li>
