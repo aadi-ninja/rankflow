@@ -1,1 +1,3 @@
-*.bat text eol=crlf
+# Kept exactly as they are, because friends download the installer straight from GitHub
+# and Windows needs its own line endings in these files
+*.bat -text
