@@ -65,14 +65,14 @@ export default function TopicPage({ topic, clips, people, downloads, onBack }) {
     if (!allowed.length) return toast("These clips are from somebody else. Only they or the owner of the team can delete them.", true);
     setAsk({
       title: allowed.length === 1 ? "Delete this clip?" : `Delete ${allowed.length} clips?`, action: "Delete",
-      text: `${people.size > 1 ? "They leave the library of the whole team for good." : "They leave your library for good."} Files you already downloaded stay on your PC.${allowed.length < list.length ? ` ${plural(list.length - allowed.length, "clip")} of others will stay.` : ""}`,
+      text: `${allowed.length === 1 ? "It leaves" : "They leave"} ${people.size > 1 ? "the library of the whole team" : "your library"}. For 30 days you can bring ${allowed.length === 1 ? "it" : "them"} back in Settings. Files you already downloaded stay on your PC.${allowed.length < list.length ? ` ${plural(list.length - allowed.length, "clip")} of others will stay.` : ""}`,
       onYes: work(async () => { await deleteClips(topic.id, allowed.map((c) => c.id)); setPicked(null); }, `${plural(allowed.length, "clip")} deleted.`),
     });
   }
 
   const askTopic = () => setAsk({
     title: `Delete "${topic.topic_name}"?`, action: "Delete topic",
-    text: `The topic and its ${plural(count, "clip")} leave ${people.size > 1 ? "the library of the whole team" : "your library"} for good. Files you already downloaded stay on your PC.`,
+    text: `The topic and its ${plural(count, "clip")} leave ${people.size > 1 ? "the library of the whole team" : "your library"}. For 30 days you can bring them back in Settings. Files you already downloaded stay on your PC.`,
     onYes: work(async () => { await deleteTopic(topic.id); onBack(); }, "Topic deleted."),
   });
 

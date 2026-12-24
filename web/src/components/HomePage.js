@@ -15,6 +15,8 @@ import { Icon, ToastProvider } from "@/components/ui";
 import { useApiKey } from "@/lib/apiKey";
 import { AppContext } from "@/lib/app";
 import { useConnect } from "@/lib/extension";
+import { openLibrary } from "@/lib/library";
+import { useOwn } from "@/lib/own";
 import { refreshUploads } from "@/lib/radar";
 import { useStore } from "@/lib/useStore";
 
@@ -29,6 +31,8 @@ const PAGES = [
 ];
 
 const REFRESH_AFTER = 3 * 3600e3;
+const LOOK_EVERY = 10 * 60e3;
+const LIBRARY_AFTER = 4000; // loads in the background, so it opens at once. This also makes the daily copy
 
 function App() {
   const { user, loading, signOut } = useAuth();
@@ -41,6 +45,7 @@ function App() {
   const [channels] = useStore("channels");
   const [uploads] = useStore("uploads");
   const refreshing = useRef(false);
+  const [round, setRound] = useState(0);
 
   const go = useCallback((id, part) => {
     setPage(id);
@@ -60,14 +65,25 @@ function App() {
     if (keyLoaded && !apiKey && !PAGES.some((p) => p.id === location.hash.slice(1).split("/")[0])) queueMicrotask(() => go("library"));
   }, [keyLoaded, apiKey, go]);
 
+  const userId = user?.id;
+  useEffect(() => {
+    if (!userId) return;
+    const timer = setTimeout(openLibrary, LIBRARY_AFTER, userId);
+    return () => clearTimeout(timer);
+  }, [userId]);
+
   // Watched channels are looked at again every 3 hours. Costs 2 points each.
+  useEffect(() => {
+    const timer = setInterval(() => setRound((n) => n + 1), LOOK_EVERY);
+    return () => clearInterval(timer);
+  }, []);
   useEffect(() => {
     if (!apiKey || !channels?.length || !uploads || refreshing.current) return;
     const old = channels.filter((c) => !(Date.now() - uploads[c.id]?.at < REFRESH_AFTER));
     if (!old.length) return;
     refreshing.current = true;
     refreshUploads(old, apiKey).catch(() => {}).finally(() => { setTimeout(() => { refreshing.current = false; }, 60000); });
-  }, [apiKey, channels, uploads]);
+  }, [apiKey, channels, uploads, round]);
 
   const app = useMemo(() => ({
     user, apiKey, keyLoaded, go, openTopic: setTopic, links,
@@ -99,6 +115,7 @@ function App() {
           </div>
         </nav>
         <main className="min-w-0 px-5 md:pl-9 md:pr-10 py-8 md:py-11 max-w-[1720px] w-full">
+          <Closed />
           {PAGES.filter((p) => opened.includes(p.id)).map(({ id, Page }) => (
             <section key={id} hidden={page !== id}><Page active={page === id} /></section>
           ))}
@@ -106,6 +123,17 @@ function App() {
       </div>
       <TopicSheet topic={topic} onClose={() => setTopic(null)} />
     </AppContext.Provider>
+  );
+}
+
+/** Shows when the black window was closed, or when something could not be saved. */
+function Closed() {
+  const { closed, unsaved } = useOwn();
+  if (!closed && !unsaved) return null;
+  return (
+    <p className="float sticky top-3 z-30 rounded-[15px] px-4 py-3 mb-6 text-bad font-semibold" role="alert">
+      {closed ? "RankFlow is closed. Start it again with the icon on your desktop, and this page goes on by itself." : "Your last changes are not saved yet. The black window says why."}
+    </p>
   );
 }
 

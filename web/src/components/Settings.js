@@ -1,10 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Icon, PageHead, Spinner, timeAgo, useToast } from "@/components/ui";
+import { Icon, PageHead, Spinner, plural, timeAgo, useToast } from "@/components/ui";
 import { setApiKey } from "@/lib/apiKey";
 import { useApp } from "@/lib/app";
+import { lastCopy } from "@/lib/backup";
 import { useExtension } from "@/lib/extension";
+import { bringBack, findDeleted } from "@/lib/library";
+import { own } from "@/lib/own";
 import { supabase } from "@/lib/supabase";
 import { DAILY_POINTS, pointsUsed } from "@/lib/youtube";
 
@@ -38,6 +41,8 @@ export default function Settings({ active }) {
 
         <Morning apiKey={apiKey} active={active} />
 
+        <Copies userId={user.id} active={active} />
+
         <Extension />
       </div>
     </>
@@ -45,9 +50,9 @@ export default function Settings({ active }) {
 }
 
 async function askMorning(body) {
-  const res = await fetch("/api/morning", body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
-  const answer = await res?.json().catch(() => null);
-  if (!answer) throw new Error("RankFlow did not answer. Is it still running?");
+  const res = await own("/api/morning", body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const answer = await res.json().catch(() => null);
+  if (!answer) throw new Error("This did not work. The reason is in the black window.");
   if (!res.ok) throw Object.assign(new Error(answer.error), { answer });
   return answer;
 }
@@ -113,6 +118,59 @@ function Morning({ apiKey, active }) {
             {now.last && <p className={`small flex-1 min-w-48 ${now.last.error ? "text-bad" : "text-muted"}`}>{now.last.error ? `The last one failed: ${now.last.error}` : `Last one ${timeAgo(now.last.at)}: ${now.last.items.map((i) => i.topic).join(", ")}`}</p>}
           </div>
         </>
+      )}
+    </section>
+  );
+}
+
+const dayText = (day) => (day === new Date().toLocaleDateString("en-CA") ? "today" : new Date(`${day}T12:00`).toLocaleDateString("en-US", { month: "long", day: "numeric" }));
+
+/** The library is copied to this PC every day. Deleted things come back from there. */
+function Copies({ userId, active }) {
+  const toast = useToast();
+  const [last, setLast] = useState(null);
+  const [deleted, setDeleted] = useState(null);
+  const [busy, setBusy] = useState(null); // "look", "all" or the id of a topic
+
+  useEffect(() => {
+    if (active) lastCopy(userId).then(setLast, () => {});
+  }, [active, userId]);
+
+  async function work(what, start) {
+    setBusy(what);
+    try { await start(); } catch (err) { toast(err.message, true); }
+    setBusy(null);
+  }
+  const look = () => work("look", async () => setDeleted(await findDeleted(userId)));
+  const back = (what, list) => work(what, async () => {
+    await bringBack(list);
+    setDeleted(deleted.filter((t) => !list.includes(t)));
+    toast(list.length === 1 ? `"${list[0].topic_name}" is in your library again.` : `${plural(list.length, "topic")} are in your library again.`);
+  });
+
+  return (
+    <section className="panel p-6">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h2 className="heading">Copy of your library</h2>
+          <p className="text-muted mt-1">Once a day, all topics and links are copied to this PC. What was deleted can be brought back for 30 days.</p>
+        </div>
+        <button className="btn" disabled={!!busy} onClick={look}>{busy === "look" && <Spinner />}Show deleted</button>
+      </div>
+      <p className="small text-muted mt-3 num">{last ? `Last copy ${last.day === new Date().toLocaleDateString("en-CA") ? "" : "on "}${dayText(last.day)}: ${plural(last.topics, "topic")} with ${plural(last.clips, "clip")}.` : "The first copy is made a moment after RankFlow opens."}</p>
+      {deleted && !deleted.length && <p className="note mt-4">Nothing is missing. Everything from the copies is in your library.</p>}
+      {deleted?.length > 0 && (
+        <div className="border-t border-line mt-5 pt-3">
+          <ul className="max-h-80 overflow-y-auto pr-2">
+            {deleted.map((t) => (
+              <li key={t.id} className="flex items-center justify-between gap-4 py-2">
+                <span className="min-w-0"><span className="block font-semibold truncate">{t.topic_name}</span><span className="small text-muted num">{plural(t.clips.length, "clip")}{t.gone ? "" : " of this topic"}, last there {dayText(t.day) === "today" ? "today" : `on ${dayText(t.day)}`}</span></span>
+                <button className="btn btn-small" disabled={!!busy} onClick={() => back(t.id, [t])}>{busy === t.id && <Spinner />}Bring back</button>
+              </li>
+            ))}
+          </ul>
+          {deleted.length > 1 && <button className="btn mt-3" disabled={!!busy} onClick={() => back("all", deleted)}>{busy === "all" && <Spinner />}Bring back all {deleted.length}</button>}
+        </div>
       )}
     </section>
   );

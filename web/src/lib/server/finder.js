@@ -72,9 +72,12 @@ const tinyFile = (key) => path.join(FOLDER, key, "tiny.mp4");
 // The same video has many links: youtu.be/ID, /shorts/ID, watch?v=ID&t=3s
 function cleanLink(link) {
   const url = new URL(link);
+  const v = url.searchParams.get("v");
   const id = url.hostname === "youtu.be" ? url.pathname.slice(1)
-    : url.hostname.endsWith("youtube.com") ? url.searchParams.get("v") || url.pathname.match(/^\/(?:shorts|live|embed)\/([\w-]+)/)?.[1] : null;
-  return id ? `https://www.youtube.com/watch?v=${id}` : url.origin + url.pathname.replace(/\/$/, "");
+    : url.hostname.endsWith("youtube.com") ? v || url.pathname.match(/^\/(?:shorts|live|embed)\/([\w-]+)/)?.[1] : null;
+  if (id) return `https://www.youtube.com/watch?v=${id}`;
+  if (v && url.hostname.endsWith("facebook.com")) return `https://www.facebook.com/watch/?v=${v}`;
+  return url.origin + url.pathname.replace(/\/$/, "");
 }
 
 /** Starts working on a video, or picks up the saved result. Returns its key. */
@@ -101,7 +104,7 @@ async function work(key, video) {
     utimes(folder, now, now).catch(() => {});
     return;
   }
-  await rm(folder, { recursive: true, force: true });
+  await rm(folder, { recursive: true, force: true, maxRetries: 5 }).catch(() => { throw new Error("Windows still uses the files of this video. Try again in a minute."); });
   await mkdir(folder, { recursive: true });
   try {
     video.state = "loading";
@@ -115,13 +118,13 @@ async function work(key, video) {
       video.state = "splitting";
       tiny = { name, split: inBackground("split", { file: path.join(folder, name) }).catch(() => null) };
     };
-    const args = ["--no-playlist", "--playlist-items", "1", "--match-filter", "duration<=?600",
+    const args = ["--no-playlist", "--playlist-items", "1", "--match-filters", "duration<=?600 & !is_live",
       "-f", youtube ? `${TINY.join("/")},${SHARP}` : SHARP, "-S", "res:720", "--remux-video", "mp4", "-o", path.join(folder, "%(format_id)s.%(ext)s")];
     const options = { onProgress: (percent) => { video.percent = percent; }, onFile, timeoutMs: 120000 };
-    const about = await ytDlp([...args, ...(youtube ? FAST_YOUTUBE : []), "--", video.url], options)
+    const about = await ytDlp([...args, ...(youtube ? FAST_YOUTUBE : [])], video.url, options)
       .catch((err) => {
         if (!youtube || err.timedOut || /break|private|no longer|18\+/.test(err.message)) throw err;
-        return ytDlp([...args, "--", video.url], options);
+        return ytDlp(args, video.url, options);
       });
     const files = await readdir(folder);
     const sharp = files.find((f) => f !== tiny?.name) || files[0];
@@ -132,7 +135,7 @@ async function work(key, video) {
     // Nobody reads the files now, so they can get their final names
     await rename(path.join(folder, sharp), videoFile(key));
     if (tiny && tiny.name !== sharp) await rename(path.join(folder, tiny.name), tinyFile(key)).catch(() => {});
-    video.frames = Promise.resolve({ frames, frameSize });
+    keepFrames(key, { frames, frameSize });
     video.info = {
       version: VERSION, key, url: video.url, title: about.title || "", by: about.channel || about.uploader || "",
       views: about.view_count ?? null, credits: findCredits(about.description, about.channel || about.uploader), ...enlarge(split, size),
@@ -153,7 +156,7 @@ async function cutAgain(key, video, saved) {
   const result = await inBackground("split", { file: tiny ? tinyFile(key) : videoFile(key), big: !tiny }).catch(() => null);
   if (!result) return false;
   const { frames, frameSize, ...split } = result;
-  video.frames = Promise.resolve({ frames, frameSize });
+  keepFrames(key, { frames, frameSize });
   Object.assign(saved, enlarge(split, saved), { version: VERSION });
   await writeFile(path.join(FOLDER, key, "info.json"), JSON.stringify(saved));
   return true;
@@ -180,19 +183,27 @@ function findCredits(text = "", own = "") {
 const KEEP_FRAMES = 16; // about 20 MB per video
 const used = (globalThis.rankflowUsed ??= new Set());
 
-// The small frames are not saved, so a video from an earlier visit is read again,
-// once, no matter how many comparisons wait for it
-async function framesOf(key) {
+/** Remembers the frames of a video, and forgets those of the video that was used the longest time ago. */
+function keepFrames(key, frames) {
   const video = videos.get(key);
-  const tiny = existsSync(tinyFile(key));
-  video.frames ??= inBackground("split", { file: tiny ? tinyFile(key) : videoFile(key), big: !tiny }).then(({ frames, frameSize }) => ({ frames, frameSize }));
+  video.frames = Promise.resolve(frames);
+  video.frames.catch(() => { video.frames = null; }); // the next one who needs them reads the video again
   used.delete(key);
   used.add(key);
   for (const old of [...used].slice(0, -KEEP_FRAMES)) {
     used.delete(old);
     if (videos.get(old)) videos.get(old).frames = null;
   }
-  const small = await video.frames;
+  return video.frames;
+}
+
+// The small frames are not saved, so a video from an earlier visit is read again,
+// once, no matter how many comparisons wait for it
+async function framesOf(key) {
+  const video = videos.get(key);
+  const tiny = existsSync(tinyFile(key));
+  const small = await keepFrames(key, video.frames
+    || inBackground("split", { file: tiny ? tinyFile(key) : videoFile(key), big: !tiny }).then(({ frames, frameSize }) => ({ frames, frameSize })));
   const { width, height, box, clips } = video.info;
   return { ...small, key, width, height, box, clips };
 }
@@ -206,20 +217,24 @@ async function tidy() {
 }
 
 // ── Clips that several videos share ──
-const pairs = (globalThis.rankflowPairs ??= new Map()); // "key key" -> { state, shared }
+const pairs = (globalThis.rankflowPairs ??= new Map()); // "key key" -> { state, shared, tries }
+const TRIES = 2;
 
 function comparePair(a, b) {
   const name = [a, b].sort().join(" ");
-  if (pairs.has(name)) return pairs.get(name);
-  const pair = { state: "running", shared: [] };
+  const known = pairs.get(name);
+  if (known && !(known.state === "failed" && known.tries < TRIES)) return known;
+  const pair = { state: "running", shared: [], tries: (known?.tries || 0) + 1 };
   if (pairs.size > 400) pairs.delete(pairs.keys().next().value);
   pairs.set(name, pair);
   const [x, y] = name.split(" ");
   Promise.all([framesOf(x), framesOf(y)])
     .then(([left, right]) => inBackground("match", { a: left, b: right }))
-    .then((found) => { pair.shared = found.map((f) => ({ a: { key: x, clip: f.a }, b: { key: y, clip: f.b }, score: f.score })); })
-    .catch((err) => { log("Clip Finder", `comparing two videos failed: ${err.message}`, "bad"); pairs.delete(name); })
-    .finally(() => { pair.state = "ready"; });
+    .then((found) => {
+      pair.shared = found.map((f) => ({ a: { key: x, clip: f.a }, b: { key: y, clip: f.b }, score: f.score }));
+      pair.state = "ready";
+    })
+    .catch((err) => { log("Clip Finder", `comparing two videos failed: ${err.message}`, "bad"); pair.state = "failed"; });
   return pair;
 }
 
@@ -258,13 +273,14 @@ const making = new Map();
 export async function picture(key, second, { small = false, withoutList = false } = {}) {
   const { clips, crop: whole } = videos.get(key).info;
   const crop = clips.find((c) => second >= c.start && second < c.end)?.crop || whole;
-  const file = path.join(FOLDER, key, `${second.toFixed(2)}${small ? "s" : ""}${withoutList ? "n" : ""}.jpg`);
-  if (existsSync(file)) return readFile(file);
+  const name = `${second.toFixed(2)}${small ? "s" : ""}${withoutList ? "n" : ""}.jpg`;
+  const file = path.join(FOLDER, key, name), draft = path.join(FOLDER, key, `new-${name}`);
   if (!making.has(file)) {
+    if (existsSync(file)) return readFile(file);
     const cut = withoutList ? Math.floor(crop.w * 0.15) * 2 : 0;
     const filter = `crop=${crop.w - cut}:${crop.h}:${crop.x + cut}:${crop.y}${small ? ",scale=360:-2" : ""}`;
-    making.set(file, run("ffmpeg", ["-v", "error", "-y", "-ss", String(second), "-i", videoFile(key), "-frames:v", "1", "-vf", filter, "-q:v", small ? "5" : "2", file])
-      .finally(() => making.delete(file)));
+    making.set(file, run("ffmpeg", ["-v", "error", "-y", "-ss", String(second), "-i", videoFile(key), "-frames:v", "1", "-vf", filter, "-q:v", small ? "5" : "2", draft])
+      .then(() => rename(draft, file)).finally(() => making.delete(file)));
   }
   await making.get(file);
   return readFile(file);

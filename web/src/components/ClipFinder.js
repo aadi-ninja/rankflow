@@ -5,6 +5,7 @@ import { Empty, Icon, PageHead, Glow, Picture, Spinner, plural, timeAgo, useToas
 import VideoCheck, { cutList } from "@/components/VideoCheck";
 import { useApp } from "@/lib/app";
 import { askFinder, clock, loadEarly, pictureUrl } from "@/lib/finder";
+import { own } from "@/lib/own";
 import { detectPlatform } from "@/lib/platforms";
 import { topicName } from "@/lib/topics";
 import { getStore, useStore } from "@/lib/useStore";
@@ -65,11 +66,13 @@ export default function ClipFinder({ active }) {
     let stop = false;
     let timer;
     const look = async () => {
-      const res = await fetch(`/api/clip-finder?keys=${id}`).catch(() => null);
-      const now = res?.ok ? await res.json().catch(() => null) : null;
+      let now = await own(`/api/clip-finder?keys=${id}`).then((res) => (res.ok ? res.json() : null)).catch(() => null);
+      // RankFlow was closed in the middle and started again, so it begins again
+      const lost = now?.videos.some((v) => v.state === "unknown") && getStore("finder")?.find((r) => r.id === id)?.urls;
+      if (lost) now = await askFinder("", { urls: lost }).catch(() => null);
       if (stop) return;
       if (now) setJob((j) => (j?.id === id ? { ...j, ...now } : j));
-      if (!now?.done) timer = setTimeout(look, 200);
+      if (!now?.done) timer = setTimeout(look, now ? 200 : 2000);
     };
     timer = setTimeout(look, 150);
     return () => { stop = true; clearTimeout(timer); };

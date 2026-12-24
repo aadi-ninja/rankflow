@@ -1,8 +1,10 @@
+import { own } from "./own";
+
 /** Talks to the Clip Finder on this PC. */
 export async function askFinder(path, body) {
-  const res = await fetch(`/api/clip-finder${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
-  const answer = await res?.json().catch(() => null);
-  if (!res?.ok) throw new Error(answer?.error || "RankFlow did not answer. Is it still running?");
+  const res = await own(`/api/clip-finder${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const answer = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(answer?.error || "This did not work. The reason is in the black window.");
   return answer;
 }
 
