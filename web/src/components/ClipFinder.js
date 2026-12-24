@@ -213,7 +213,7 @@ function Results({ job, notes, change, active, onRetry, onBack }) {
                 <span className="block truncate">{v.state === "failed" ? v.error : v.state === "splitting" ? "Finding the cuts" : v.percent ? `Loading, ${v.percent}%` : "Asking for the video"}</span>
                 {v.state !== "failed" && <span className="bar block mt-2"><i style={{ width: `${v.state === "splitting" ? 100 : v.percent || 3}%` }} /></span>}
               </span>
-              {v.state === "failed" && <button className="btn btn-small" onClick={onRetry}>Try again</button>}
+              {v.state === "failed" && !v.error?.includes("18+") && <button className="btn btn-small" onClick={onRetry}>Try again</button>}
             </li>
           ))}
         </ul>

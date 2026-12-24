@@ -9,7 +9,7 @@ const TASKS = {
     const { frames, ...video } = await splitVideo(file, { big });
     const shared = new Uint8Array(new SharedArrayBuffer(frames.length * frames[0].length));
     frames.forEach((f, i) => shared.set(f, i * f.length));
-    for (const clip of video.clips) clip.pictures = clearPictures(framesOf(frames, clip), video, clip.start);
+    for (const clip of video.clips) clip.pictures = clearPictures(frames, video, clip);
     return { ...video, frames: shared, frameSize: frames[0].length };
   },
 

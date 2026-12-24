@@ -213,23 +213,28 @@ function overlap(a, b, { scale, x, y, mirror }, own) {
 
 export const SAME_CLIP = 0.42;
 
-/** Up to three sharp moments of a clip, in seconds, spread over its length. */
-export function clearPictures(frames, video, start) {
-  const views = prepare(frames, video.box, video);
-  const parts = frames.length < 12 ? 1 : 3;
-  const times = [];
-  for (let part = 0; part < parts; part++) {
-    let best = null;
-    const from = Math.floor((frames.length * part) / parts);
-    const to = Math.floor((frames.length * (part + 1)) / parts);
-    for (let i = from; i < to; i += 2) {
+/** Up to four sharp moments of a clip, in seconds, spread over its camera shots. */
+export function clearPictures(frames, video, clip) {
+  // One of each camera shot, the longest first. A clip with few shots gives more of its longest one.
+  const shots = [...clip.shots].sort((a, b) => b.end - b.start - (a.end - a.start)).slice(0, 4);
+  const parts = shots.length > 2 ? shots : [...thirds(shots[0]), ...shots.slice(1)];
+  return parts.map(({ start, end }) => {
+    const from = Math.round(start * SECOND) + 1;
+    const views = prepare(frames.slice(from, Math.max(from + 1, Math.round(end * SECOND) - 1)), video.box, video);
+    let best = { i: 0, sharp: -1 };
+    for (let i = 0; i < views.length; i += 2) {
       const { light } = views[i];
       let sharp = 0;
       for (let p = 0; p < light.length; p += 3) sharp += Math.abs(light[p]);
-      if (!best || sharp > best.sharp) best = { i, sharp };
+      if (sharp > best.sharp) best = { i, sharp };
     }
-    if (best) times.push(Number((start + (best.i + 1) / SECOND).toFixed(2)));
-  }
-  // The middle one first: it is the furthest from the cuts
-  return parts === 3 ? [times[1], times[0], times[2]] : times;
+    return Number(((from + best.i) / SECOND).toFixed(2));
+  });
+}
+
+// The middle one first: it is the furthest from the cuts
+function thirds({ start, end }) {
+  if (end - start < 1.4) return [{ start, end }];
+  const step = (end - start) / 3;
+  return [1, 0, 2].map((n) => ({ start: start + n * step, end: start + (n + 1) * step }));
 }

@@ -171,6 +171,7 @@ function fail(err) {
 
 function explain(text) {
   if (/not a bot/i.test(text)) return "YouTube got too many requests and wants a break. Try again in about 5 minutes.";
+  if (/confirm your age/i.test(text)) return "YouTube marks this video as 18+, so it only opens with a login. Use another video about this topic.";
   if (/log ?in|cookies|authenticat|private|members-only/i.test(text)) return "This video is private or needs a login.";
   if (/unavailable|removed|deleted|404/i.test(text)) return "This video is no longer available.";
   if (/403|429|blocked/i.test(text)) return "The site refused the download. Try again later.";

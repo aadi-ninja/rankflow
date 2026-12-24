@@ -13,7 +13,7 @@ import { ytDlp } from "./ytdlp";
 
 const FOLDER = path.join(DATA, "finder");
 const KEEP_VIDEOS = 60;
-const VERSION = 3; // raise when the splitter changes, so saved results are made again
+const VERSION = 4; // raise when the splitter changes, so saved results are made again
 const SHARP = "bv*[vcodec^=avc1]/bv*/b"; // only the picture, 720 lines are enough to search with
 const TINY = ["133", "160", "134"]; // YouTube's 240, 144 and 360 lines
 const FAST_YOUTUBE = ["--extractor-args", "youtube:player_client=visionos"];
@@ -95,7 +95,7 @@ export function openVideo(url) {
 async function work(key, video) {
   const folder = path.join(FOLDER, key);
   const saved = await readFile(path.join(folder, "info.json"), "utf8").then(JSON.parse).catch(() => null);
-  if (saved?.version === VERSION && existsSync(videoFile(key))) {
+  if (saved?.version >= 3 && existsSync(videoFile(key)) && (saved.version === VERSION || await cutAgain(key, video, saved))) {
     video.info = saved;
     const now = new Date();
     utimes(folder, now, now).catch(() => {});
@@ -120,7 +120,7 @@ async function work(key, video) {
     const options = { onProgress: (percent) => { video.percent = percent; }, onFile, timeoutMs: 120000 };
     const about = await ytDlp([...args, ...(youtube ? FAST_YOUTUBE : []), "--", video.url], options)
       .catch((err) => {
-        if (!youtube || err.timedOut || /break|private|no longer/.test(err.message)) throw err;
+        if (!youtube || err.timedOut || /break|private|no longer|18\+/.test(err.message)) throw err;
         return ytDlp([...args, "--", video.url], options);
       });
     const files = await readdir(folder);
@@ -143,6 +143,20 @@ async function work(key, video) {
     await rm(folder, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
     throw err;
   }
+}
+
+// An older RankFlow cut this video in another way. The file is still here, so
+// nothing has to be loaded again.
+async function cutAgain(key, video, saved) {
+  video.state = "splitting";
+  const tiny = existsSync(tinyFile(key));
+  const result = await inBackground("split", { file: tiny ? tinyFile(key) : videoFile(key), big: !tiny }).catch(() => null);
+  if (!result) return false;
+  const { frames, frameSize, ...split } = result;
+  video.frames = Promise.resolve({ frames, frameSize });
+  Object.assign(saved, enlarge(split, saved), { version: VERSION });
+  await writeFile(path.join(FOLDER, key, "info.json"), JSON.stringify(saved));
+  return true;
 }
 
 // The cuts were found in the tiny version, but pictures come from the sharp one
