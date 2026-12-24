@@ -3,7 +3,7 @@ import { detectPlatform } from "@/lib/platforms";
 import { isKey, picture, remember } from "@/lib/server/finder";
 import { refuseOthers } from "@/lib/server/local";
 import { readStore } from "@/lib/server/store";
-import { countSearch, saveAnswer, savedAnswer, visionUsed } from "@/lib/server/vision";
+import { askGoogle, countSearch, explain, isUsable, saveAnswer, savedAnswer, visionUsed } from "@/lib/server/vision";
 
 /**
  * POST { key, at, nolist }  looks for the picture on the web with Google Cloud
@@ -16,7 +16,7 @@ export async function POST(request) {
   const { key, at, nolist } = await request.json().catch(() => ({}));
   if (!isKey(key) || !(at >= 0) || !(await remember(key))) return NextResponse.json({ error: "This clip is not open any more." }, { status: 404 });
   const { vision } = await readStore("secrets", {});
-  if (!vision) return NextResponse.json({ error: "Add a Google Vision key in Settings first." }, { status: 400 });
+  if (!isUsable(vision)) return NextResponse.json({ error: "Add a Google Vision key in Settings first." }, { status: 400 });
 
   const name = `${key}:${at}${nolist ? ":nolist" : ""}`;
   const known = await savedAnswer(name);
@@ -29,15 +29,9 @@ export async function POST(request) {
   } catch (err) {
     return NextResponse.json({ error: err.message }, { status: 429 });
   }
-  const res = await fetch("https://vision.googleapis.com/v1/images:annotate", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Goog-Api-Key": vision },
-    body: JSON.stringify({ requests: [{ image: { content: image.toString("base64") }, features: [{ type: "WEB_DETECTION", maxResults: 40 }] }] }),
-    signal: AbortSignal.timeout(30000),
-  }).catch(() => null);
-  const body = await res?.json().catch(() => null);
-  const problem = body?.error?.message || body?.responses?.[0]?.error?.message;
-  if (!res?.ok || problem) return NextResponse.json({ error: problem || "Google did not answer. Try again.", used }, { status: 502 });
+  const { ok, body } = await askGoogle(vision, [{ image: { content: image.toString("base64") }, features: [{ type: "WEB_DETECTION", maxResults: 40 }] }]);
+  const problem = body?.error || body?.responses?.[0]?.error;
+  if (!ok || problem) return NextResponse.json({ error: explain(problem), used }, { status: 502 });
 
   const web = body.responses?.[0]?.webDetection || {};
   const pages = (web.pagesWithMatchingImages || []).map((p) => ({

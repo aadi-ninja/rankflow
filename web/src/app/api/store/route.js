@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { refuseOthers } from "@/lib/server/local";
 import { readStore, writeStore } from "@/lib/server/store";
-import { LIMIT, visionUsed } from "@/lib/server/vision";
+import { LIMIT, checkKey, isUsable, visionUsed } from "@/lib/server/vision";
 
 const NAMES = ["channels", "uploads", "searches", "today", "plan", "finder"];
 
@@ -12,7 +12,7 @@ export async function GET(request) {
   const names = (new URL(request.url).searchParams.get("names") || "").split(",").filter((n) => NAMES.includes(n));
   const values = await Promise.all(names.map((n) => readStore(n)));
   const secrets = await readStore("secrets", {});
-  return NextResponse.json({ ...Object.fromEntries(names.map((n, i) => [n, values[i]])), vision: { hasKey: !!secrets.vision, used: await visionUsed(), limit: LIMIT } });
+  return NextResponse.json({ ...Object.fromEntries(names.map((n, i) => [n, values[i]])), vision: { hasKey: isUsable(secrets.vision), used: await visionUsed(), limit: LIMIT } });
 }
 
 export async function PUT(request) {
@@ -21,7 +21,10 @@ export async function PUT(request) {
   const { name, value } = await request.json().catch(() => ({}));
   if (name === "visionKey") {
     // The key stays on the server side and is never sent back to the page
-    await writeStore("secrets", { ...(await readStore("secrets", {})), vision: String(value || "").trim() });
+    const key = String(value || "").trim();
+    const problem = key ? await checkKey(key) : null;
+    if (problem) return NextResponse.json({ error: problem }, { status: 400 });
+    await writeStore("secrets", { ...(await readStore("secrets", {})), vision: key });
     return NextResponse.json({ ok: true });
   }
   if (!NAMES.includes(name)) return NextResponse.json({ error: "Unknown list" }, { status: 400 });

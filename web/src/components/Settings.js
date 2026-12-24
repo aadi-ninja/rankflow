@@ -80,7 +80,7 @@ export default function Settings({ active }) {
               <li>Open <Out href="https://console.cloud.google.com/freetrial">Google Cloud</Out> and start the free trial. Google wants a card to check who you are. It does not charge you unless you press Upgrade yourself.</li>
               <li>Make a <Out href="https://console.cloud.google.com/projectcreate">new project</Out> just for this, so your YouTube key stays apart.</li>
               <li>Turn on the <Out href="https://console.cloud.google.com/apis/library/vision.googleapis.com">Cloud Vision API</Out> in that project.</li>
-              <li>Open <Out href="https://console.cloud.google.com/apis/credentials">Credentials</Out>, press Create credentials, then API key. Limit the key to the Cloud Vision API.</li>
+              <li>Open <Out href="https://console.cloud.google.com/apis/credentials">Credentials</Out>, press Create credentials, then API key, the first one in the list. Not OAuth client ID. Limit the key to the Cloud Vision API.</li>
               <li>Paste the key above. Use it only in this RankFlow, because only searches made here are counted.</li>
             </ol>
             <p className="small text-muted mt-3">The trial lasts 90 days. After that the search stops until you upgrade. The first 1,000 searches a month stay free then too, see <Out href="https://cloud.google.com/vision/pricing">prices</Out>.</p>
@@ -97,25 +97,28 @@ function KeyForm({ label, saved, onSave, canRemove }) {
   const toast = useToast();
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
 
   async function save(next) {
     setBusy(true);
+    setProblem("");
     try {
       await onSave(next);
       setValue("");
       toast(next ? "Key saved." : "Key removed.");
     } catch (err) {
-      toast(err.message, true);
+      setProblem(err.message);
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); save(value.trim()); }}>
-      <input className="field" type="password" autoComplete="off" aria-label={label} placeholder={saved ? "Saved. Paste a new key to change it" : "Paste the key"} value={value} onChange={(e) => setValue(e.target.value)} />
+    <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); save(value.trim()); }}>
+      <input className="field !w-0 flex-1" type="password" autoComplete="off" aria-label={label} placeholder={saved ? "Saved. Paste a new key to change it" : "Paste the key"} value={value} onChange={(e) => setValue(e.target.value)} />
       <button className="btn btn-main" disabled={!value.trim() || busy}>{busy && <Spinner />}Save</button>
       {canRemove && saved && <button type="button" className="btn" onClick={() => save("")}>Remove</button>}
+      {problem && <p className="note note-bad w-full" role="alert">{problem}</p>}
     </form>
   );
 }

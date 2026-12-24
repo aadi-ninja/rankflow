@@ -3,6 +3,7 @@
 import { readStore, writeStore } from "./store";
 
 export const LIMIT = 900;
+const ADDRESS = "https://vision.googleapis.com/v1/images:annotate";
 const KEEP = 400; // answers that are remembered, so the same picture is never paid for twice
 const KEEP_DAYS = 30;
 
@@ -33,6 +34,47 @@ export function countSearch() {
     await writeStore("vision", { month: now.month, used: now.used + 1 });
     return now.used + 1;
   });
+}
+
+/** Things people copy by mistake, because Google shows them on the same page. */
+function wrongKind(key) {
+  if (/\.apps\.googleusercontent\.com$/.test(key)) return "This is an OAuth client ID, not an API key. In Google Cloud press Create credentials, then choose API key, the first one in the list.";
+  if (/^GOCSPX-/.test(key)) return "This is an OAuth client secret, not an API key. In Google Cloud press Create credentials, then choose API key, the first one in the list.";
+  if (!/^[\w.-]{30,}$/.test(key)) return "This does not look like an API key. Copy it again with the copy button next to the key in Google Cloud.";
+  return null;
+}
+export const isUsable = (key) => !!key && !wrongKind(key);
+
+/** What a refusal from Google means, in plain words. */
+export function explain(error) {
+  const reason = error?.details?.find((d) => d.reason)?.reason || "";
+  if (reason === "API_KEY_INVALID") return "Google does not know this key. Copy it again from Credentials in Google Cloud.";
+  if (reason === "SERVICE_DISABLED") return "The Cloud Vision API is not turned on in the project of this key. Turn it on, wait two minutes and try again.";
+  if (reason === "API_KEY_SERVICE_BLOCKED") return "This key is not allowed to use the Cloud Vision API. Open the key in Google Cloud and add it under API restrictions.";
+  if (/^API_KEY_.*_BLOCKED$/.test(reason)) return "This key only works for certain websites or programs. Open the key in Google Cloud and set Application restrictions to None.";
+  if (reason === "BILLING_DISABLED" || /billing/i.test(error?.message)) return "Google has not opened your account yet. Finish the check in the red bar on the Billing page in Google Cloud. RankFlow stays inside the free searches.";
+  return error?.message || "Google did not answer. Try again.";
+}
+
+export async function askGoogle(key, requests) {
+  const res = await fetch(ADDRESS, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Goog-Api-Key": key },
+    body: JSON.stringify({ requests }),
+    signal: AbortSignal.timeout(30000),
+  }).catch(() => null);
+  const body = await res?.json().catch(() => null);
+  return { ok: !!res?.ok, body };
+}
+
+/** Says what is wrong with a key, or null. Sends no picture, so it is not a search. */
+export async function checkKey(key) {
+  const wrong = wrongKind(key);
+  if (wrong) return wrong;
+  const { ok, body } = await askGoogle(key, []);
+  // Google may dislike the empty question, but that means it accepted the key
+  if (ok || (body?.error?.status === "INVALID_ARGUMENT" && !body.error.details?.some((d) => d.reason))) return null;
+  return explain(body?.error);
 }
 
 const answers = () => readStore("vision-answers", {}).catch(() => ({}));
