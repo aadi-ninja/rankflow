@@ -4,7 +4,7 @@
 //   node scripts/rankflow.mjs setup    the same, and puts an icon on the desktop
 import { spawn, spawnSync } from "child_process";
 import { createHash } from "crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "fs";
 import { connect } from "net";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -32,44 +32,82 @@ function run(program, args, { cwd = ROOT, show = false, explain = false, seconds
   if (explain && done.status !== 0) console.error(`\n${`${done.stdout || ""}\n${done.stderr || ""}\n${done.error?.message || ""}`.trim().split("\n").slice(-25).join("\n")}\n`);
   return done.status === 0 ? (done.stdout ?? "").trim() || true : null;
 }
+const version = () => run("git", ["rev-parse", "HEAD"]);
 // npm comes with Node.js, next to node.exe
 const npmFile = path.join(path.dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
 const npm = (args) => (existsSync(npmFile) ? run(process.execPath, [npmFile, ...args], { cwd: WEB, show: true }) : run("cmd", ["/c", "npm", ...args], { cwd: WEB, show: true }));
 
 // ── New versions of RankFlow ──
 
-/** Gets the newest version. Returns the version from before, if it changed. */
+/** Gets the newest version. Returns the version from before, if it changed or if the last update was interrupted. */
 function getUpdate() {
   if (!existsSync(path.join(ROOT, ".git")) || !run("git", ["rev-parse", "@{u}"])) return null;
   if (run("git", ["status", "--porcelain", "--untracked-files=no"]) !== true) return null; // somebody works on the files here
   say("Looking for a new version");
-  if (!run("git", ["fetch", "--quiet"], { seconds: 15 })) return null; // no internet: start what is here
-  const before = run("git", ["rev-parse", "HEAD"]);
+  if (!run("git", ["fetch", "--quiet"], { seconds: 15 })) return notes.before; // no internet: start what is here
+  const before = version();
   const newest = run("git", ["rev-parse", "@{u}"]);
-  if (before === newest || newest === notes.badVersion) return null;
-  return run("git", ["merge", "--ff-only", "--quiet", "@{u}"]) ? before : null;
+  if (before === newest || newest === notes.badVersion || !run("git", ["merge", "--ff-only", "--quiet", "@{u}"])) return notes.before;
+  note({ before: notes.before || before }); // until the new one is ready
+  return notes.before;
 }
 
 // ── What RankFlow needs ──
 
 function settings() {
   const file = path.join(WEB, ".env.local");
-  if (existsSync(file)) return;
-  // The extension already holds the same public address and key
+  const now = existsSync(file) ? readFileSync(file, "utf8") : "";
+  if (now && !/^NEXT_PUBLIC_SUPABASE_URL=\S+\r?\nNEXT_PUBLIC_SUPABASE_ANON_KEY=\S+\s*$/.test(now)) return; // somebody wrote more into it
+  // The extension holds the same public address and key. They may change with an update
   const text = readFileSync(path.join(ROOT, "extension", "background.js"), "utf8");
   const url = text.match(/https:\/\/[\w-]+\.supabase\.co/)?.[0];
   const key = text.match(/["'](eyJ[\w-]+\.[\w-]+\.[\w-]+|sb_publishable_[\w-]+)["']/)?.[1];
   if (!url || !key) stop("The database address is missing in extension/background.js.");
-  writeFileSync(file, `NEXT_PUBLIC_SUPABASE_URL=${url}\nNEXT_PUBLIC_SUPABASE_ANON_KEY=${key}\n`);
+  const lines = `NEXT_PUBLIC_SUPABASE_URL=${url}\nNEXT_PUBLIC_SUPABASE_ANON_KEY=${key}\n`;
+  if (now !== lines) writeFileSync(file, lines);
 }
+
+const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const remove = (folder) => { try { rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* in use, so it goes next time */ } return !existsSync(folder); };
+/** Windows says no for a moment while a virus scanner looks at the files. */
+function move(from, to) {
+  mkdirSync(path.dirname(to), { recursive: true });
+  for (let left = 25; existsSync(from); left--) {
+    try { renameSync(from, to); return true; } catch { if (!left) return false; }
+    sleep(200);
+  }
+  return false;
+}
+
+// These two are made again after an update. The old one is kept until the new one is ready, so
+// RankFlow still starts when there is no internet or when the window was closed in the middle.
+const MADE = { packages: path.join(WEB, "node_modules"), website: path.join(WEB, ".next") };
+const keptOf = (what) => path.join(TOOLS, "before", what);
+
+function makeAgain(what, wanted, make) {
+  const folder = MADE[what], kept = keptOf(what), rubbish = `${kept}-old`;
+  remove(rubbish);
+  if (!move(folder, kept)) note({ [what]: null });
+  if (!make()) { bringBack(what); return false; }
+  move(kept, rubbish);
+  note({ [what]: existsSync(kept) ? null : wanted });
+  remove(rubbish);
+  return true;
+}
+
+function bringBack(what) {
+  if (existsSync(keptOf(what)) && !(remove(MADE[what]) && move(keptOf(what), MADE[what]))) note({ [what]: null });
+}
+
+const NEXT = path.join(MADE.packages, "next", "dist", "bin", "next");
 
 function packages() {
   const wanted = hash(readFileSync(path.join(WEB, "package-lock.json")));
-  if (notes.packages === wanted && existsSync(path.join(WEB, "node_modules"))) return true;
+  if (notes.packages === wanted && existsSync(NEXT)) return true;
   say("Installing parts, this takes a minute");
-  if (!npm(["ci", "--no-audit", "--no-fund", "--loglevel=error"])) return false;
-  note({ packages: wanted });
-  return true;
+  // npm writes this file when it is finished. It sometimes says that all is well after giving up
+  const finished = () => existsSync(path.join(MADE.packages, ".package-lock.json")) && existsSync(NEXT);
+  return makeAgain("packages", wanted, () => npm(["ci", "--no-audit", "--no-fund", "--loglevel=error"]) && finished());
 }
 
 // Changes when any file of the website changes
@@ -83,12 +121,9 @@ function websiteVersion() {
 
 function website() {
   const wanted = websiteVersion();
-  if (notes.website === wanted && existsSync(path.join(WEB, ".next", "BUILD_ID"))) return true;
+  if (notes.website === wanted && existsSync(path.join(MADE.website, "BUILD_ID"))) return true;
   say("Building RankFlow, this takes a moment");
-  note({ website: null });
-  if (!run(process.execPath, [path.join(WEB, "node_modules", "next", "dist", "bin", "next"), "build"], { cwd: WEB, explain: true })) return false;
-  note({ website: wanted });
-  return true;
+  return makeAgain("website", wanted, () => run(process.execPath, [NEXT, "build"], { cwd: WEB, explain: true }));
 }
 
 // yt-dlp has to stay new, because the video sites change all the time.
@@ -119,24 +154,33 @@ function ytDlp() {
   }
 }
 
+const READY = 0, NO_PARTS = 4, NO_WEBSITE = 5; // how "prepare" ends. 1 means that this file itself is broken
+
 function prepare() {
+  Object.keys(MADE).forEach(bringBack);
   settings();
   ytDlp();
-  return packages() && website();
+  return !packages() ? NO_PARTS : !website() ? NO_WEBSITE : READY;
 }
 
 /** Runs this file again, so that after an update the new one does the work. */
-const again = (what) => spawnSync(process.execPath, [fileURLToPath(import.meta.url), what], { stdio: "inherit", env: { ...process.env, RANKFLOW_UPDATED: "1" } }).status === 0;
+const again = (what) => spawnSync(process.execPath, [fileURLToPath(import.meta.url), what], { stdio: "inherit", env: { ...process.env, RANKFLOW_UPDATED: "1" } }).status;
 
 /** Returns true if a new version came in and everything is ready. */
 function update() {
   const before = process.env.RANKFLOW_UPDATED ? null : getUpdate();
   if (!before) return false;
-  if (again("prepare")) { say("Updated to the newest version."); return true; }
-  // The new version does not work here: go back to the one that did
-  say("The new version has a problem. Going back to the one before.");
-  note({ badVersion: run("git", ["rev-parse", "HEAD"]) });
-  return !!run("git", ["reset", "--keep", "--quiet", before]) && again("prepare");
+  let end = again("prepare");
+  if (end === READY) say("Updated to the newest version.");
+  else {
+    // Without internet it is tried again next time. A version that does not work here is left out.
+    say(end === NO_PARTS ? "The new version could not be loaded. Starting the one before." : "The new version has a problem. Going back to the one before.");
+    if (end !== NO_PARTS) note({ badVersion: version() });
+    if (!run("git", ["reset", "--keep", "--quiet", before])) return false;
+    end = again("prepare");
+  }
+  if (end === READY) note({ before: null });
+  return end === READY;
 }
 
 // ── Start ──
@@ -170,14 +214,16 @@ async function start(what) {
   }
   if (!lock()) { say("RankFlow is already starting in another window."); return false; }
   if (update()) { again(what); return false; } // the new version did the rest
-  if (!prepare()) stop("RankFlow could not be prepared. Check your internet connection and start it again.");
-  const server = spawn(process.execPath, [path.join(WEB, "node_modules", "next", "dist", "bin", "next"), "start", "-p", PORT, "-H", "localhost"], { cwd: WEB, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...(process.stdout.isTTY && { RANKFLOW_COLOUR: "1" }) } });
+  if (prepare() !== READY) stop("RankFlow could not be prepared. Check your internet connection and start it again.");
+  const server = spawn(process.execPath, [NEXT, "start", "-p", PORT, "-H", "localhost"], { cwd: WEB, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...(process.stdout.isTTY && { RANKFLOW_COLOUR: "1" }) } });
   // Through a pipe, because marking text in the window would otherwise pause the whole website
   server.stdout.pipe(process.stdout);
   server.stderr.pipe(process.stderr);
-  server.on("exit", (code) => stop(`RankFlow stopped${code ? ` (${code})` : ""}.`));
-  for (let i = 0; i < 120 && !(await answers("/")); i++) await new Promise((r) => setTimeout(r, 250));
+  let running = true;
+  server.on("exit", (code) => { running = false; stop(`RankFlow stopped${code ? ` (${code})` : ""}.`); });
+  for (let i = 0; i < 120 && running && !(await answers("/")); i++) await new Promise((r) => setTimeout(r, 250));
   unlock();
+  if (!running) return false;
   say(`RankFlow is open at ${ADDRESS}`);
   say("Keep this window open. Close it to stop RankFlow.");
   say("Below you see everything RankFlow does. Errors are red.\n");
@@ -198,7 +244,7 @@ function desktopIcon() {
 }
 
 const what = process.argv[2] || "start";
-if (what === "prepare") process.exit(prepare() ? 0 : 1);
+if (what === "prepare") process.exit(prepare());
 if (!process.env.RANKFLOW_UPDATED) console.log("\n  RankFlow\n");
 if ((await start(what)) && what === "setup") {
   desktopIcon();

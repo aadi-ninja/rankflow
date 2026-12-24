@@ -1,6 +1,8 @@
 @echo off
 setlocal
 title Install RankFlow
+rem  Only real programs of this PC run, not a file in Downloads with the same name
+set NoDefaultCurrentDirectoryInExePath=1
 rem  The only file a friend needs. It gets everything else by itself.
 if not defined RANKFLOW_FROM set "RANKFLOW_FROM=https://github.com/aadi-ninja/rankflow.git"
 if not defined RANKFLOW_FOLDER set "RANKFLOW_FOLDER=%USERPROFILE%\RankFlow"
@@ -25,7 +27,7 @@ where winget >nul 2>nul || (
 )
 
 git --version >nul 2>nul || call :get Git.Git
-node --version >nul 2>nul || call :get OpenJS.NodeJS.LTS
+call :node || call :get OpenJS.NodeJS.LTS
 call :python || call :get Python.Python.3.13
 ffmpeg -version >nul 2>nul || call :get Gyan.FFmpeg
 deno --version >nul 2>nul || call :get DenoLand.Deno
@@ -69,6 +71,11 @@ echo.
 echo   Installing %1
 winget install --exact --id %1 --silent --accept-source-agreements --accept-package-agreements
 exit /b 0
+
+:node
+rem  The website needs Node.js 20.9 or newer
+node -e "const [a,b]=process.versions.node.split('.').map(Number);process.exit(a>20||(a===20&&b>=9)?0:1)" >nul 2>nul
+exit /b
 
 :python
 for %%v in (3.14 3.13 3.12 3.11) do py -%%v --version >nul 2>nul && exit /b 0

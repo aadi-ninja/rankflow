@@ -1,7 +1,11 @@
 import "./globals.css";
-import { Archivo } from "next/font/google";
+import localFont from "next/font/local";
 
-const archivo = Archivo({ subsets: ["latin"], axes: ["wdth"], style: ["normal", "italic"], display: "swap", variable: "--font-archivo" });
+// Kept in the project, so an update never waits for Google. Free to use, see fonts/OFL.txt
+const archivo = localFont({
+  src: [{ path: "./fonts/archivo.woff2", style: "normal" }, { path: "./fonts/archivo-italic.woff2", style: "italic" }],
+  weight: "100 900", declarations: [{ prop: "font-stretch", value: "62% 125%" }], display: "swap", variable: "--font-archivo",
+});
 
 export const metadata = {
   title: "RankFlow",
