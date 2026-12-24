@@ -4,16 +4,28 @@ import { tell } from './tell';
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
 
+// Google sends you back here with the login inside the link. That only counts right after the
+// button was pressed. Otherwise a link from a stranger could sign you into the stranger's account.
+const SIGNING_IN = 'rf_signing_in';
+const inBrowser = typeof window !== 'undefined';
+const comesFromGoogle = inBrowser && sessionStorage.getItem(SIGNING_IN) !== null;
+if (inBrowser) sessionStorage.removeItem(SIGNING_IN);
+
 export const supabase = supabaseUrl && supabaseAnonKey
   ? createClient(supabaseUrl, supabaseAnonKey, {
       auth: {
         autoRefreshToken: true,
         persistSession: true,
-        detectSessionInUrl: true,
+        detectSessionInUrl: comesFromGoogle,
       },
       global: { fetch: askDatabase },
     })
   : null;
+
+export function signInWithGoogle() {
+  sessionStorage.setItem(SIGNING_IN, '1');
+  return supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin } });
+}
 
 /** Shows in the black window when the database or the login has a problem. */
 async function askDatabase(address, options) {
@@ -24,7 +36,7 @@ async function askDatabase(address, options) {
 }
 
 // Clear any stale/corrupted auth data on load to prevent 429 retry loops
-if (typeof window !== 'undefined' && supabase) {
+if (inBrowser && supabase) {
   const storageKey = `sb-${new URL(supabaseUrl).hostname.split('.')[0]}-auth-token`;
   try {
     const stored = localStorage.getItem(storageKey);

@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState } from "react";
-import { supabase } from "@/lib/supabase";
+import { signInWithGoogle, supabase } from "@/lib/supabase";
 import { tell } from "@/lib/tell";
 
 const AuthContext = createContext({
@@ -48,14 +48,9 @@ export default function AuthProvider({ children }) {
     return () => subscription.unsubscribe();
   }, []);
 
-  async function signInWithGoogle() {
+  async function signIn() {
     if (!supabase) return;
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: "google",
-      options: {
-        redirectTo: window.location.origin,
-      },
-    });
+    const { error } = await signInWithGoogle();
     if (error) {
       tell("Login", error.message, "bad");
       alert("Login Error: " + error.message);
@@ -69,7 +64,7 @@ export default function AuthProvider({ children }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, signInWithGoogle, signOut }}>
+    <AuthContext.Provider value={{ user, loading, signInWithGoogle: signIn, signOut }}>
       {children}
     </AuthContext.Provider>
   );
