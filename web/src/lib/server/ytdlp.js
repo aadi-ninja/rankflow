@@ -13,7 +13,7 @@ import { visit } from "./visit";
 const ROOT = /* turbopackIgnore: true */ process.cwd();
 const TIMEOUT_MS = 5 * 60 * 1000;
 const COPIES = 3;
-const PAUSE_MS = 5 * 60 * 1000; // after "too many requests" from YouTube
+const RESTS_MIN = [10, 20, 40, 60];
 
 // tools/ holds RankFlow's own yt-dlp, kept up to date by Start-RankFlow.bat
 function tool(name) {
@@ -21,7 +21,7 @@ function tool(name) {
   return existsSync(own) ? own : name;
 }
 
-const state = (globalThis.rankflowYtDlp ??= { workers: [], jobs: new Map(), next: 1, pausedUntil: 0 });
+const state = (globalThis.rankflowYtDlp ??= { workers: [], jobs: new Map(), next: 1, youtube: { until: 0, times: 0, asking: null } });
 
 /** Loads the copies one after the other, so starting RankFlow stays quick. */
 export async function warmUp() {
@@ -98,6 +98,38 @@ async function realLink(link) {
   return String(url);
 }
 
+// ── When YouTube says no ──
+// "Sign in to confirm you're not a bot" is about the internet connection, not about one video,
+// and it can last for hours. Asking on and on makes that longer. So the rests get longer, and
+// after one a single video asks first, while the others wait for what it hears.
+const { youtube } = state;
+
+/** When YouTube may be asked again, or 0 if it can be asked now. */
+export const youtubeRests = () => (youtube.until > Date.now() ? youtube.until : 0);
+
+const refusal = () => Object.assign(new Error("YouTube does not hand out videos to your internet connection right now."), { refused: true, until: youtube.until });
+
+export async function askYouTube(work) {
+  for (;;) {
+    if (youtubeRests()) throw refusal();
+    if (!youtube.times || !youtube.asking) break;
+    await youtube.asking;
+  }
+  const answer = work();
+  const asking = answer.then(() => { youtube.times = 0; }, (err) => {
+    if (!err.tooMany || youtubeRests()) return; // several refusals in one moment are one
+    youtube.until = Date.now() + RESTS_MIN[Math.min(youtube.times++, RESTS_MIN.length - 1)] * 60000;
+    log("YouTube", `does not hand out videos right now. RankFlow leaves it alone until ${new Date(youtube.until).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`, "warn");
+  }).finally(() => { if (youtube.asking === asking) youtube.asking = null; });
+  youtube.asking = asking;
+  try {
+    return await answer;
+  } catch (err) {
+    await asking;
+    throw err.tooMany ? refusal() : err;
+  }
+}
+
 /** Runs yt-dlp and returns what it knows about the video. onFile hears about files that are complete before the rest is. */
 export async function ytDlp(options, givenLink, { onProgress, onFile, timeoutMs = TIMEOUT_MS } = {}) {
   const link = await realLink(givenLink);
@@ -105,16 +137,8 @@ export async function ytDlp(options, givenLink, { onProgress, onFile, timeoutMs 
   const only = PLAYLIST.test(link) ? [] : ["--use-extractors", "default,-generic"];
   // Sometimes a connection goes silent. Try again after 6 seconds, not after 20.
   const args = ["--socket-timeout", "6", ...only, ...options, "--", link];
-  const youtube = detectPlatform(link) === "YouTube";
-  const minutes = Math.ceil((state.pausedUntil - Date.now()) / 60000);
-  if (youtube && minutes > 0) throw new Error(`YouTube wants a break. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`);
-  try {
-    return await download(args, { onProgress, onFile, timeoutMs });
-  } catch (err) {
-    // Asking again right away would only make the break longer
-    if (youtube && err.tooMany) state.pausedUntil = Date.now() + PAUSE_MS;
-    throw err;
-  }
+  const work = () => download(args, { onProgress, onFile, timeoutMs });
+  return detectPlatform(link) === "YouTube" ? askYouTube(work) : work();
 }
 
 async function download(args, { onProgress, onFile, timeoutMs }) {
@@ -185,11 +209,10 @@ function runOnce(args, onProgress, timeoutMs) {
 function fail(err) {
   if (err.timedOut) return err;
   log("yt-dlp", err.message.slice(-500), "bad");
-  return Object.assign(new Error(explain(err.message)), { tooMany: /not a bot|\b429\b/i.test(err.message) });
+  return Object.assign(new Error(explain(err.message)), { tooMany: /not a bot|rate-limited|too many requests/i.test(err.message) });
 }
 
 function explain(text) {
-  if (/not a bot/i.test(text)) return "YouTube got too many requests and wants a break. Try again in about 5 minutes.";
   if (/confirm your age/i.test(text)) return "YouTube marks this video as 18+, so it only opens with a login. Use another video about this topic.";
   if (/log ?in|cookies|authenticat|private|members-only/i.test(text)) return "This video is private or needs a login.";
   if (/unavailable|removed|deleted|\b404\b/i.test(text)) return "This video is no longer available.";

@@ -83,6 +83,12 @@ export async function getAnyVideos(ids, apiKey) {
   }));
 }
 
+/** What yt-dlp says about a video, for one that YouTube did not hand out. */
+export async function aboutVideo(id, apiKey) {
+  const [v] = (await ask("videos", { part: "snippet,statistics", id }, apiKey)).items || [];
+  return v && { title: v.snippet.title, channel: v.snippet.channelTitle, view_count: Number(v.statistics?.viewCount || 0), description: v.snippet.description };
+}
+
 export async function searchVideos({ q, days, order = "viewCount", max = 50 }, apiKey) {
   const found = await ask("search", {
     part: "id", q, type: "video", videoDuration: "short", order, maxResults: max,

@@ -20,7 +20,7 @@ async function poll() {
     }
     active.delete(id);
     if (job?.state === "ready") download.resolve(job.details);
-    else download.reject(new Error(job?.error || "RankFlow was restarted during this download. Try it again."));
+    else download.reject(Object.assign(new Error(job?.error || "RankFlow was restarted during this download. Try it again."), { again: job?.again }));
   }
   if (Date.now() - answeredAt > PATIENCE_MS) {
     active.forEach((download) => download.reject(new Error("RankFlow was closed during this download. Start it, then try again.")));

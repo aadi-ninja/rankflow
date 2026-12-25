@@ -10,7 +10,7 @@ import { deleteClips, deleteTopic, mayDelete } from "@/lib/library";
 import { knownPicture, pictureOf } from "@/lib/pictures";
 import { detectPlatform } from "@/lib/platforms";
 import { MOST, drawSheet, stripOf } from "@/lib/sheet";
-import { isBusy, percentOf } from "@/lib/useDownloads";
+import { isBusy, percentOf, restsUntil } from "@/lib/useDownloads";
 
 // These sites often refuse to show their pictures on other websites, and their links stop working
 const needsHelp = ({ picture, platform }) => /tiktok|instagram/i.test(platform) || /^saved$|tiktokcdn|cdninstagram|fbcdn\.net|redd\.it|redditmedia\.com/.test(picture);
@@ -206,6 +206,7 @@ function Clip({ clip, known, number, status, person, mine, picked, onPick, onDow
         )}
       </div>
       {failed && <p className="small text-bad mt-2.5">{status.message}</p>}
+      {restsUntil(status) && <p className="small text-muted mt-2.5">YouTube says no right now. Next try at {restsUntil(status)}, by itself.</p>}
       {numbers.length > 0 && (
         <ul className="numbers num mt-3" aria-label="Numbers">
           {numbers.map((text) => { const [count, ...words] = text.split(/ (?=\D+$)/); return <li key={words[0]}><b>{count}</b> {words.join(" ")}</li>; })}

@@ -10,9 +10,9 @@ New here? Read [README_FIRST.txt](README_FIRST.txt).
 |---|---|
 | **Today** | Five topics to make today, and which watched channels have a hit |
 | **Discover** | New channels with big views, the fastest videos, hot topics, top channels |
-| **Clip Finder** | Paste ranking videos. It cuts them into clips, joins the ones that repeat, and opens each in Google Lens. Click a video to watch it with every cut marked |
+| **Clip Finder** | Paste ranking videos. It cuts them into clips, joins the ones that repeat, and opens each in Google Lens. Click a video to watch it with every cut marked. When YouTube does not hand out a video, the page watches it in YouTube's own player instead (needs the extension) |
 | **Library** | All topics and clips of you and your team, with the views, likes and comments of each, and ideas for its label. Sorted by likes or views. Download a clip, or a whole topic in this order, with the number in the name of every file |
-| **Bulk Download** | Paste up to 100 links from TikTok, Instagram, YouTube, Reddit and Facebook. They download together and are saved in order, in Downloads or a folder you choose |
+| **Bulk Download** | Paste up to 100 links from TikTok, Instagram, YouTube, Reddit and Facebook. They download together and are saved in order, in Downloads or a folder you choose. When YouTube refuses for a while, those videos wait and come by themselves while the page is open |
 | **Channels** | Your channels with advice made from your own numbers (make again, stop, how long), your rivals and what works for them |
 | **Plan** | Which topic goes on which channel and when, with a warning for repeats |
 

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Icon, PageHead, Spinner, plural, useToast } from "@/components/ui";
 import { canPickFolder, checkFolder, forgetFolder, keptFolder, pickFolder } from "@/lib/folder";
 import { videoLinks } from "@/lib/platforms";
-import { isBusy, percentOf, useDownloads } from "@/lib/useDownloads";
+import { isBusy, percentOf, restsUntil, useDownloads } from "@/lib/useDownloads";
 
 const MOST = 100; // at once. More would wait so long that finished files are thrown away
 
@@ -23,6 +23,7 @@ export default function Bulk() {
   const progress = batch && progressOf(batch.id);
   const now = links.slice(0, MOST);
   const failed = batch && !progress ? batch.clips.filter((c) => status[c.id]?.state === "failed") : [];
+  const resting = batch ? batch.clips.filter((c) => restsUntil(status[c.id])) : [];
 
   async function choose() {
     try {
@@ -83,10 +84,11 @@ export default function Bulk() {
       {batch && (
         <section className="mt-10" aria-label="Downloads">
           <div className="flex items-center justify-between gap-4 mb-3 min-h-11">
-            <h2 className="heading">{progress ? `${progress.done} of ${progress.total} done` : `${batch.clips.length - failed.length} of ${batch.clips.length} downloaded${batch.folder ? ` to ${batch.folder.name}` : ""}`}</h2>
+            <h2 className="heading">{progress ? `${progress.done} of ${progress.total} done` : `${batch.clips.filter((c) => status[c.id]?.state === "done").length} of ${batch.clips.length} downloaded${batch.folder ? ` to ${batch.folder.name}` : ""}`}</h2>
             {failed.length > 0 && <button className="btn" onClick={() => withFolder(batch.folder, () => downloadMany(batch, batch.clips, failed))}><Icon name="refresh" />Try {plural(failed.length, "failed video")} again</button>}
           </div>
           {progress && <div className="bar bar-big mb-5" role="progressbar" aria-valuenow={Math.round(progress.percent)} aria-label="Downloading all videos"><i style={{ width: `${progress.percent}%` }} /></div>}
+          {resting.length > 0 && <p className="note mb-5">YouTube does not hand out videos to your internet connection right now. This can last a few hours. RankFlow tries again by itself, so just keep this page open.</p>}
           <ol className="panel divide-y divide-line overflow-hidden">
             {batch.clips.map((clip, i) => <Row key={clip.id} clip={clip} number={i + 1} status={status[clip.id]} busy={!!progress} onAgain={() => withFolder(batch.folder, () => download(batch, clip, i))} />)}
           </ol>
@@ -106,7 +108,8 @@ function hint(count, others, text) {
 
 function Row({ clip, number, status, busy, onAgain }) {
   const state = status?.state;
-  const saying = { waiting: "Waiting", running: status?.percent == null ? "Finding video" : `${status.percent}%`, ready: "Saving", done: "Downloaded", failed: "Failed" }[state] || "";
+  const until = restsUntil(status);
+  const saying = until ? `Next try at ${until}` : { waiting: "Waiting", running: status?.percent == null ? "Finding video" : `${status.percent}%`, ready: "Saving", done: "Downloaded", failed: "Failed" }[state] || "";
   return (
     <li className="flex items-center gap-4 px-4 py-3">
       <span className="rank w-9 text-center text-[24px] flex-none">{number}</span>

@@ -44,8 +44,9 @@ const { jobs } = (globalThis.rankflowDownloads ??= { jobs: new Map() });
  *
  * POST { id, url, strip } starts a download. The page makes up the id. With "strip" some moments
  *                         of the clip are kept as small pictures, and with strip: "only" nothing else.
- * GET  ?progress=ID,ID    { ID: { state, percent, error, details } }
+ * GET  ?progress=ID,ID    { ID: { state, percent, error, again, details } }
  *                         state: waiting, running, ready or failed
+ *                         again: when it can work, if YouTube only says no for a while
  *                         details: what the site said about the clip, see server/details.js
  * GET  ?file=ID           the finished video. Can be fetched once.
  */
@@ -61,7 +62,7 @@ export async function POST(request) {
     return NextResponse.json({ error: "Unsupported URL" }, { status: 400 });
   }
 
-  const job = { state: "waiting", percent: null, error: null, details: null, file: null, strip };
+  const job = { state: "waiting", percent: null, error: null, again: null, details: null, file: null, strip };
   jobs.set(id, job);
   inLine(platform, () => runJob(id, job, platform, url));
   return NextResponse.json({ ok: true });
@@ -77,7 +78,7 @@ export async function GET(request) {
     return NextResponse.json(Object.fromEntries(
       ids.map((id) => {
         const job = jobs.get(id);
-        return [id, job ? { state: job.state, percent: job.percent, error: job.error, details: job.details } : null];
+        return [id, job ? { state: job.state, percent: job.percent, error: job.error, again: job.again, details: job.details } : null];
       })
     ));
   }
@@ -119,6 +120,7 @@ async function runJob(id, job, platform, url) {
   } catch (err) {
     log("Download", `${platform}: failed after ${since(start)}. ${err.message} ${url}`, "bad");
     job.error = err.message;
+    job.again = err.until || null;
     job.state = "failed";
   }
   setTimeout(() => { if (jobs.delete(id)) throwAway(job); }, KEEP_FILES_MS).unref();
@@ -191,7 +193,7 @@ async function handleYouTube(videoUrl, options) {
   try {
     return await downloadWithYtDlp(videoUrl, { ...options, args: FAST_YOUTUBE });
   } catch (e) {
-    if (e.timedOut) throw e;
+    if (e.timedOut || e.refused) throw e;
     log("Download", `YouTube: the fast way failed, trying the normal way: ${e.message}`, "warn");
     return downloadWithYtDlp(videoUrl, options);
   }

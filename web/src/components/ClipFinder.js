@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Empty, Icon, PageHead, Glow, Picture, Spinner, plural, timeAgo, useToast } from "@/components/ui";
 import VideoCheck, { cutList } from "@/components/VideoCheck";
 import Viewers, { CommentList, Said, useViewers, youtubeId } from "@/components/Viewers";
+import Watching from "@/components/Watching";
 import { useApp } from "@/lib/app";
 import { askFinder, clock, loadEarly, pictureUrl } from "@/lib/finder";
 import { own } from "@/lib/own";
@@ -183,7 +184,9 @@ function Results({ job, notes, change, active, onRetry, onBack }) {
   const [reading, setReading] = useState(null); // card whose comments are open
   const viewers = useViewers(job, clips, notes.names);
   const working = job.videos.filter((v) => !["ready", "failed"].includes(v.state));
+  const refused = working.filter((v) => v.state === "refused");
   const failed = job.videos.filter((v) => v.state === "failed");
+  const rows = [...working.filter((v) => v.state !== "refused"), ...failed];
   const loaded = job.videos.filter((v) => v.info);
   const credits = [...new Set(job.videos.flatMap((v) => v.info?.credits || []))];
   const open = clips.filter((c) => !notes.done.includes(c.id));
@@ -215,9 +218,10 @@ function Results({ job, notes, change, active, onRetry, onBack }) {
         <button className="btn btn-main" disabled={!next.length} onClick={openNext}><Icon name="out" />Open {fresh.length ? "next " : ""}{next.length || ""} in Google Lens</button>
       </PageHead>
 
-      {(working.length > 0 || failed.length > 0) && (
+      <Watching videos={refused} />
+      {rows.length > 0 && (
         <ul className="grid gap-2 mb-6">
-          {[...working, ...failed].map((v) => (
+          {rows.map((v) => (
             <li key={v.key} className={`note flex items-center gap-3 ${v.state === "failed" ? "note-bad" : ""}`}>
               <span className="shot !w-8 !rounded-md flex-none"><Picture src={youtubePicture(v.url)} /></span>
               <span className="flex-1 min-w-0">

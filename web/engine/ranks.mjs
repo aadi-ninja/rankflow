@@ -193,6 +193,17 @@ export function readRanks(frames, shots, distance) {
   const starts = new Set(staying.map((r) => r.since).filter((s) => s > 0));
 
   if (starts.size < 2) {
+    // Names that stay but turn darker: the brightest one goes from row to row, one step per clip
+    const bright = shots.map((_, s) => all.map(({ row }) => ({ row, much: ink(row, s) })).sort((a, b) => b.much - a.much)[0]);
+    const steps = bright.slice(1).map((b, i) => b.row - bright[i].row);
+    const way = steps.find(Boolean);
+    if (steps.filter(Boolean).length >= 3 && steps.every((s) => !s || s === way) && Math.abs(way) === 1 && bright.every((b) => b.much >= 60)) {
+      return {
+        answer: steps.map((s) => (s ? -1 : 1)), list, late: [], own: true, titles,
+        names: bright.flatMap((b, s) => (s && !steps[s - 1] ? [] : [{ row: b.row, at: shots[s].start }])),
+      };
+    }
+
     // The name is only there while its clip plays, or there are no names
     for (let i = 0; i + 1 < count; i++) {
       const inside = all.some(({ runs }) => runs.some((r) => r.from <= i && r.to > i && !(r.from === 0 && r.to === count - 1)));

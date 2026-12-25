@@ -7,9 +7,10 @@ import { mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "f
 import { cpus } from "os";
 import path from "path";
 import { probe, run } from "../../../engine/splitter.mjs";
+import { inLine } from "./lanes";
 import { DATA } from "./store";
 import { log, since } from "./log";
-import { ytDlp } from "./ytdlp";
+import { ytDlp, youtubeRests } from "./ytdlp";
 
 const FOLDER = path.join(DATA, "finder");
 const KEEP_VIDEOS = 60;
@@ -17,6 +18,7 @@ const VERSION = 5; // raise when the splitter changes, so saved results are made
 const SHARP = "bv*[vcodec^=avc1]/bv*/b"; // only the picture, 720 lines are enough to search with
 const TINY = ["133", "160", "134"]; // YouTube's 240, 144 and 360 lines
 const FAST_YOUTUBE = ["--extractor-args", "youtube:player_client=visionos"];
+const GONE = /private|no longer|18\+/; // nobody can load or watch these
 
 // ── Background threads ──
 const threads = (globalThis.rankflowThreads ??= { list: [], queue: [], jobs: new Map(), next: 1 });
@@ -62,7 +64,10 @@ function startThread() {
 }
 
 // ── Videos ──
-const videos = (globalThis.rankflowVideos ??= new Map()); // key -> { state, percent, error, info, frames, done }
+// key -> { url, state, percent, error, info, frames, done }
+// state: waiting, loading, splitting, ready or failed. Or refused: YouTube did not hand out the
+// file, but the page can still watch the video and bring its pictures, see takeWatched.
+const videos = (globalThis.rankflowVideos ??= new Map());
 
 export const isKey = (key) => /^[a-f0-9]{16}$/.test(key || "");
 const keyOf = (url) => createHash("sha256").update(cleanLink(url)).digest("hex").slice(0, 16);
@@ -84,18 +89,41 @@ function cleanLink(link) {
 export function openVideo(url) {
   const key = keyOf(url);
   const known = videos.get(key);
-  if (known && known.state !== "failed") return key;
-  const video = { url: cleanLink(url), state: "waiting", percent: null, error: null, info: null, frames: null };
-  videos.set(key, video);
-  const start = Date.now();
-  video.done = work(key, video).then(
-    () => { video.state = "ready"; log("Clip Finder", `${video.info.clips.length} clips in ${since(start)}: ${video.info.title || video.url}`, "good"); },
-    (err) => { video.state = "failed"; video.error = err.message; log("Clip Finder", `${err.message} ${video.url}`, "bad"); }
-  );
+  if (!known || ["failed", "refused"].includes(known.state)) begin(key, cleanLink(url), fromSite);
   return key;
 }
 
-async function work(key, video) {
+/**
+ * Goes on with a video that YouTube did not hand out. The page watched it, and "file" has ten
+ * pictures a second (extension/content-player.js). "about" is what yt-dlp would have said.
+ * With "problem", watching did not work either.
+ */
+export function takeWatched(key, { file, about, problem }) {
+  const video = videos.get(key);
+  if (video?.state !== "refused") return false; // another tab was quicker
+  if (problem) {
+    Object.assign(video, { state: "failed", error: problem });
+    log("Clip Finder", `${problem} ${video.url}`, "bad");
+  } else begin(key, video.url, (folder) => fromPage(folder, file, about));
+  return true;
+}
+
+function begin(key, url, load) {
+  const video = { url, state: "waiting", percent: null, error: null, info: null, frames: null };
+  videos.set(key, video);
+  const start = Date.now();
+  video.done = work(key, video, load).then(
+    () => { video.state = "ready"; log("Clip Finder", `${video.info.clips.length} clips in ${since(start)}: ${video.info.title || url}`, "good"); },
+    (err) => {
+      video.state = err.refused ? "refused" : "failed";
+      video.error = err.message;
+      if (err.refused) log("Clip Finder", `YouTube does not hand out this video, so the page watches it. ${url}`, "warn");
+      else log("Clip Finder", `${err.message} ${url}`, "bad");
+    }
+  );
+}
+
+async function work(key, video, load) {
   const folder = path.join(FOLDER, key);
   const saved = await readFile(path.join(folder, "info.json"), "utf8").then(JSON.parse).catch(() => null);
   if (saved?.version >= 3 && existsSync(videoFile(key)) && (saved.version === VERSION || await cutAgain(key, video, saved))) {
@@ -108,27 +136,7 @@ async function work(key, video) {
   await mkdir(folder, { recursive: true });
   try {
     video.state = "loading";
-    const youtube = video.url.includes("youtube.com/");
-    // YouTube also has a tiny version. The cuts are found in that one while the
-    // sharp one is still loading.
-    let tiny = null; // { name, split }
-    const onFile = (file) => {
-      const name = path.basename(file);
-      if (tiny || !TINY.includes(path.parse(name).name)) return;
-      video.state = "splitting";
-      tiny = { name, split: inBackground("split", { file: path.join(folder, name) }).catch(() => null) };
-    };
-    const args = ["--no-playlist", "--playlist-items", "1", "--match-filters", "duration<=?600 & !is_live",
-      "-f", youtube ? `${TINY.join("/")},${SHARP}` : SHARP, "-S", "res:720", "--remux-video", "mp4", "-o", path.join(folder, "%(format_id)s.%(ext)s")];
-    const options = { onProgress: (percent) => { video.percent = percent; }, onFile, timeoutMs: 120000 };
-    const about = await ytDlp([...args, ...(youtube ? FAST_YOUTUBE : [])], video.url, options)
-      .catch((err) => {
-        if (!youtube || err.timedOut || /break|private|no longer|18\+/.test(err.message)) throw err;
-        return ytDlp(args, video.url, options);
-      });
-    const files = await readdir(folder);
-    const sharp = files.find((f) => f !== tiny?.name) || files[0];
-    if (!sharp) throw new Error("This video is longer than 10 minutes, or has no picture.");
+    const { about, sharp, tiny } = await load(folder, video);
     video.state = "splitting";
     const [size, early] = await Promise.all([probe(path.join(folder, sharp)), tiny?.split]);
     const { frames, frameSize, ...split } = early || await inBackground("split", { file: path.join(folder, sharp), big: true });
@@ -146,6 +154,51 @@ async function work(key, video) {
     await rm(folder, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
     throw err;
   }
+}
+
+// The ways to get a video into its folder. Both give { about, sharp, tiny }: what is known about
+// it, the name of the file for the pictures, and if there is one, the tiny file { name, split }.
+
+async function fromSite(folder, video) {
+  const youtube = video.url.includes("youtube.com/");
+  // YouTube also has a tiny version. The cuts are found in that one while the
+  // sharp one is still loading.
+  let tiny = null;
+  const onFile = (file) => {
+    const name = path.basename(file);
+    if (tiny || !TINY.includes(path.parse(name).name)) return;
+    video.state = "splitting";
+    tiny = { name, split: inBackground("split", { file: path.join(folder, name) }).catch(() => null) };
+  };
+  const args = ["--no-playlist", "--playlist-items", "1", "--match-filters", "duration<=?600 & !is_live",
+    "-f", youtube ? `${TINY.join("/")},${SHARP}` : SHARP, "-S", "res:720", "--remux-video", "mp4", "-o", path.join(folder, "%(format_id)s.%(ext)s")];
+  const options = { onProgress: (percent) => { video.percent = percent; }, onFile, timeoutMs: 120000 };
+  const about = youtube ? await inYouTubesLine(() => ytDlp([...args, ...FAST_YOUTUBE], video.url, options).catch((err) => {
+    if (err.timedOut || err.refused || GONE.test(err.message)) throw err;
+    return ytDlp(args, video.url, options);
+  })) : await ytDlp(args, video.url, options);
+  const files = await readdir(folder);
+  const sharp = files.find((f) => f !== tiny?.name) || files[0];
+  if (!sharp) throw new Error("This video is longer than 10 minutes, or has no picture.");
+  return { about, sharp, tiny };
+}
+
+/** Waits for its turn, but hears at once when YouTube is left alone right now. */
+async function inYouTubesLine(ask) {
+  try {
+    return await (youtubeRests() ? ask() : new Promise((resolve, reject) => inLine("YouTube", () => ask().then(resolve, reject))));
+  } catch (err) {
+    // Whatever went wrong, a video that is still there can be watched
+    throw GONE.test(err.message) ? err : Object.assign(err, { refused: true });
+  }
+}
+
+async function fromPage(folder, file, about) {
+  const pictures = path.join(folder, "watched.ivf");
+  await writeFile(pictures, Buffer.from(await file.arrayBuffer()));
+  await run("ffmpeg", ["-v", "error", "-y", "-f", "ivf", "-i", pictures, "-c", "copy", "-movflags", "+faststart", path.join(folder, "watched.mp4")]);
+  await rm(pictures, { force: true });
+  return { about, sharp: "watched.mp4" };
 }
 
 // An older RankFlow cut this video in another way. The file is still here, so
@@ -252,7 +305,7 @@ export function progress(keys) {
     if (pair.state === "running") comparing = true;
     shared.push(...pair.shared);
   }
-  const busy = list.some((v) => ["waiting", "loading", "splitting"].includes(v.state));
+  const busy = list.some((v) => ["waiting", "loading", "refused", "splitting"].includes(v.state));
   return { videos: list, shared, comparing, done: !busy && !comparing };
 }
 
