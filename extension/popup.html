@@ -9,7 +9,7 @@
     body { width: 330px; padding: 18px; background: #0b0b0d; color: #fff; font: 14px/1.4 system-ui, sans-serif; }
     header { display: flex; align-items: baseline; gap: 6px; margin-bottom: 18px; font-size: 17px; font-weight: 800; }
     header b { color: #ffd91a; font-style: italic; font-weight: 900; font-size: 22px; line-height: 1; }
-    h1 { font-size: 18px; line-height: 1.25; margin-bottom: 4px; }
+    h1 { font-size: 18px; line-height: 1.25; margin-bottom: 4px; overflow-wrap: anywhere; }
     h2 { font-size: 13px; font-weight: 600; color: #c3c3ca; margin: 18px 0 8px; }
     p, .quiet { color: #c3c3ca; font-size: 13px; }
     form { display: flex; gap: 8px; }
@@ -55,6 +55,15 @@
     <form id="new-form" style="margin-top: 12px"><input id="new-topic" placeholder="New topic, or find one" aria-label="New topic, or find one" maxlength="200" autocomplete="off"><button class="main">Start</button></form>
     <h2 id="topics-title" hidden>Or add to one of these</h2>
     <ul id="topics"></ul>
+  </section>
+
+  <section id="again" hidden>
+    <h1 id="again-name"></h1>
+    <p id="again-text"></p>
+    <button id="start-new" class="main wide" style="margin: 16px 0 6px">Start new</button>
+    <p id="again-new"></p>
+    <button id="add-to-it" class="wide" style="margin: 14px 0 8px">Add to it</button>
+    <button id="again-back" class="wide" style="background: none">Back</button>
   </section>
 
   <section id="collecting" hidden>

@@ -22,7 +22,7 @@ async function busy(button, work) {
   button.disabled = false;
 }
 
-const show = (name) => ["connect", "choose", "collecting"].forEach((id) => { $(id).hidden = id !== name; });
+const show = (name) => ["connect", "choose", "again", "collecting"].forEach((id) => { $(id).hidden = id !== name; });
 const make = (tag, text, className = "") => Object.assign(document.createElement(tag), { textContent: text, className });
 const clips = (n) => `${n} clip${n === 1 ? "" : "s"}`;
 
@@ -62,7 +62,7 @@ async function showChoose() {
     $("topics").replaceChildren(...topics.map((topic) => {
       const row = make("li", ""), button = make("button", "");
       button.append(make("span", topic.topic_name), make("span", topic.by_name ? `${topic.by_name}, ${clips(topic.clips)}` : clips(topic.clips), "quiet"));
-      button.addEventListener("click", () => busy(button, async () => showTopic(await ask("OPEN_TOPIC", { topic }))));
+      button.addEventListener("click", () => busy(button, () => openOrAsk(topic)));
       row.append(button);
       return row;
     }));
@@ -70,6 +70,32 @@ async function showChoose() {
   } catch (err) {
     showError(err);
   }
+}
+
+const sameName = (name) => topics.find((t) => t.topic_name.toLowerCase() === name.toLowerCase());
+
+/** A name that is still free: "snow" becomes "snow 2", and "snow 2" becomes "snow 3". */
+function freeName(name) {
+  const before = name.replace(/ \d+$/, "");
+  const start = before !== name && sameName(before) ? before : name;
+  let n = 2;
+  while (sameName(`${start} ${n}`)) n++;
+  return `${start} ${n}`;
+}
+
+/** Opens a topic. One from another day with clips in it may be meant for another video, so that one is asked about first. */
+async function openOrAsk(topic) {
+  const made = new Date(topic.created_at), now = new Date();
+  if (!topic.clips || made.toDateString() === now.toDateString()) return showTopic(await ask("OPEN_TOPIC", { topic }));
+  const day = made.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: made.getFullYear() === now.getFullYear() ? undefined : "numeric" });
+  const topicName = freeName(topic.topic_name);
+  $("again-name").textContent = `"${topic.topic_name}" is an older topic`;
+  $("again-text").textContent = `It already has ${clips(topic.clips)}. ${topic.by_name || "You"} started it on ${day}.`;
+  $("again-new").textContent = `Your new clips stay separate, in "${topicName}".`;
+  $("start-new").onclick = () => busy($("start-new"), async () => showTopic(await ask("CREATE_SESSION", { topicName })));
+  $("add-to-it").onclick = () => busy($("add-to-it"), async () => showTopic(await ask("OPEN_TOPIC", { topic })));
+  show("again");
+  $("start-new").focus();
 }
 
 /** While a name is typed, only the topics with these words stay in the list. */
@@ -110,10 +136,17 @@ $("key-form").addEventListener("submit", (e) => {
 $("new-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const topicName = $("new-topic").value.trim();
-  const topic = topics.find((t) => t.topic_name.toLowerCase() === topicName.toLowerCase()); // it is there already
-  if (topicName) busy(e.submitter, async () => { showTopic(await (topic ? ask("OPEN_TOPIC", { topic }) : ask("CREATE_SESSION", { topicName }))); $("new-topic").value = ""; });
+  if (!topicName) return;
+  busy(e.submitter, async () => {
+    const topic = sameName(topicName); // it is there already
+    if (topic) await openOrAsk(topic);
+    else showTopic(await ask("CREATE_SESSION", { topicName }));
+    $("new-topic").value = "";
+    findTopics();
+  });
 });
 $("new-topic").addEventListener("input", findTopics);
+$("again-back").addEventListener("click", () => { show("choose"); $("new-topic").focus(); });
 $("done").addEventListener("click", () => busy($("done"), async () => { await ask("END_SESSION"); showChoose(); }));
 
 start().catch(showError);
