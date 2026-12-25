@@ -16,7 +16,7 @@ import yt_dlp
 answers = sys.stdout
 sys.stdout = sys.stderr  # nothing else may write into the answers
 lock = threading.Lock()
-KEEP = ("id", "title", "description", "uploader", "channel", "duration", "webpage_url", "view_count", "thumbnail", "width", "height", "upload_date")
+KEEP = ("id", "title", "description", "uploader", "channel", "duration", "webpage_url", "view_count", "like_count", "comment_count", "thumbnail", "width", "height", "upload_date")
 
 
 def answer(message):

@@ -63,7 +63,10 @@ const seconds = (text) => {
   return h * 3600 + m * 60 + +s;
 };
 
-export async function getVideos(ids, apiKey) {
+/** Shorts are at most 3 minutes. */
+export const getVideos = async (ids, apiKey) => (await getAnyVideos(ids, apiKey)).filter((v) => v.seconds <= 183);
+
+export async function getAnyVideos(ids, apiKey) {
   const answers = await Promise.all(chunks([...new Set(ids)]).map((part) => ask("videos", { part: "snippet,statistics,contentDetails", id: part.join(","), maxResults: 50 }, apiKey)));
   return answers.flatMap((a) => a.items || []).map((v) => ({
     id: v.id,
@@ -73,10 +76,11 @@ export async function getVideos(ids, apiKey) {
     publishedAt: v.snippet.publishedAt,
     thumbnail: v.snippet.thumbnails?.high?.url || v.snippet.thumbnails?.medium?.url || "",
     views: Number(v.statistics?.viewCount || 0),
+    likes: v.statistics?.likeCount == null ? null : Number(v.statistics.likeCount), // null: hidden
     comments: v.statistics?.commentCount == null ? null : Number(v.statistics.commentCount), // null: turned off
     seconds: seconds(v.contentDetails?.duration),
     url: `https://www.youtube.com/shorts/${v.id}`,
-  })).filter((v) => v.seconds <= 183); // Shorts are at most 3 minutes
+  }));
 }
 
 export async function searchVideos({ q, days, order = "viewCount", max = 50 }, apiKey) {

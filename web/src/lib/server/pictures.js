@@ -3,21 +3,17 @@
 import { createHash } from "crypto";
 import { mkdir, readFile, rename, stat, writeFile } from "fs/promises";
 import path from "path";
-import { detectPlatform } from "@/lib/platforms";
-import { inLine } from "./lanes";
+import { detectPlatform, videoName } from "@/lib/platforms";
+import { fromTikWM, remember } from "./details";
 import { log } from "./log";
+import { lookUp } from "./lookups";
 import { DATA } from "./store";
-import { USER_AGENT, isPublic, problem, visit } from "./visit";
+import { askTikWM } from "./tikwm";
+import { isPublic, problem, visit } from "./visit";
 
 const FOLDER = path.join(DATA, "pictures");
 const MOST_BYTES = 15e6;
-const HOUR = 36e5;
-const ASK_AGAIN_MS = 14 * 24 * HOUR; // for posts that are gone, in case they come back
-const BREAK_MS = HOUR / 2; // after a site refused
-const FORGET_MS = 60000; // nobody waits for this picture any more
-
-// waiting: site -> Map of picture name -> { find, asked }. The one asked for last comes first.
-const state = (globalThis.rankflowPictures ??= { waiting: new Map(), busy: new Set(), breakUntil: new Map(), failed: new Map() });
+const ASK_AGAIN_MS = 14 * 864e5; // for posts that are gone, in case they come back
 
 // ── Loading ──
 
@@ -92,57 +88,28 @@ const FIND = {
     return id && {
       name: `TikTok ${id}`,
       find: async () => {
-        const res = await fetch(`https://www.tikwm.com/api/?url=https://www.tiktok.com/@_/${kind}/${id}`, { headers: { "User-Agent": USER_AGENT }, signal: AbortSignal.timeout(20000) });
-        const { data, msg } = await res.json();
-        if (!data) throw problem(msg || "no answer", { gone: /parsing/i.test(msg) });
-        return load(data.cover);
+        const about = await askTikWM(`https://www.tiktok.com/@_/${kind}/${id}`);
+        await remember(link, fromTikWM(about)); // the same answer has the numbers
+        return load(about.cover);
       },
     };
   },
   Instagram: (link) => {
-    const id = link.match(/\/(?:reels?|p|tv)\/([\w-]+)/)?.[1];
-    const start = `https://www.instagram.com/p/${id}/media/?size=l`;
-    return id && { name: `Instagram ${id}`, find: () => load(start, (url) => url.href === start || mayLoad(url)) };
+    const name = videoName(link);
+    const start = `https://www.instagram.com/p/${name?.split(" ")[1]}/media/?size=l`;
+    return name && { name, find: () => load(start, (url) => url.href === start || mayLoad(url)) };
   },
 };
 
-/** Puts a picture in line and says in how many seconds to ask again. 0 means it will not come. */
-function lookFor(site, { name, find }) {
-  if (state.breakUntil.get(site) > Date.now() || state.failed.get(name) >= 3) return 0;
-  if (!state.waiting.has(site)) state.waiting.set(site, new Map());
-  const list = state.waiting.get(site);
-  const place = list.has(name) ? list.size - [...list.keys()].indexOf(name) : 1;
-  list.delete(name);
-  list.set(name, { find, asked: Date.now() });
-  if (!state.busy.has(site)) {
-    state.busy.add(site);
-    inLine(site, () => lookUpNext(site), { later: true });
+const lookFor = (site, { name, find }) => lookUp(site, name, "Pictures", async () => {
+  try {
+    await keep(name, await find());
+    return "found again";
+  } catch (err) {
+    if (err.gone) await keep(name, "");
+    throw err;
   }
-  return Math.min(15, 1 + place * (site === "Instagram" ? 3 : 2));
-}
-
-async function lookUpNext(site) {
-  const list = state.waiting.get(site);
-  for (const [name, { asked }] of list) if (Date.now() - asked > FORGET_MS) list.delete(name);
-  const [name, { find } = {}] = [...list].at(-1) || [];
-  if (name) {
-    try {
-      await keep(name, await find());
-      log("Pictures", `${name}: found again`, "quiet");
-    } catch (err) {
-      if (err.gone) await keep(name, "");
-      else state.failed.set(name, (state.failed.get(name) || 0) + 1);
-      if (err.refused) {
-        state.breakUntil.set(site, Date.now() + BREAK_MS);
-        list.clear();
-      }
-      log("Pictures", `${name}: ${err.gone ? "the post is gone" : `not found, ${err.message}`}${err.refused ? `. ${site} wants a break, so lost pictures wait for half an hour` : ""}`, err.gone ? "quiet" : "warn");
-    }
-    list.delete(name);
-  }
-  if (list.size) inLine(site, () => lookUpNext(site), { later: true });
-  else state.busy.delete(site);
-}
+});
 
 // ── Asking ──
 

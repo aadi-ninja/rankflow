@@ -5,11 +5,14 @@ import path from "path";
 import { Readable } from "stream";
 import { pipeline } from "stream/promises";
 import { detectPlatform } from "@/lib/platforms";
+import { fromTikWM, fromYtDlp, remember, whileLoading } from "@/lib/server/details";
 import { makeFolder, removeFolder } from "@/lib/server/folders";
 import { inLine } from "@/lib/server/lanes";
 import { refuseOthers } from "@/lib/server/local";
 import { log, since } from "@/lib/server/log";
-import { USER_AGENT, isPublic, visit } from "@/lib/server/visit";
+import { makeStrip } from "@/lib/server/strips";
+import { askTikWM } from "@/lib/server/tikwm";
+import { isPublic, visit } from "@/lib/server/visit";
 import { ytDlp } from "@/lib/server/ytdlp";
 
 const DOWNLOAD_TIMEOUT_MS = 5 * 60 * 1000;
@@ -39,15 +42,17 @@ const { jobs } = (globalThis.rankflowDownloads ??= { jobs: new Map() });
  * Downloads run on the server, so a page can start many at the same time
  * (a browser only allows about 6 open requests per website).
  *
- * POST { id, url }        starts a download. The page makes up the id.
- * GET  ?progress=ID,ID    { ID: { state, percent, error } }
+ * POST { id, url, strip } starts a download. The page makes up the id. With "strip" some moments
+ *                         of the clip are kept as small pictures, and with strip: "only" nothing else.
+ * GET  ?progress=ID,ID    { ID: { state, percent, error, details } }
  *                         state: waiting, running, ready or failed
+ *                         details: what the site said about the clip, see server/details.js
  * GET  ?file=ID           the finished video. Can be fetched once.
  */
 export async function POST(request) {
   const refused = refuseOthers(request);
   if (refused) return refused;
-  const { id, url } = await request.json().catch(() => ({}));
+  const { id, url, strip } = await request.json().catch(() => ({}));
   if (!/^[\w-]{8,64}$/.test(id || "") || jobs.has(id)) {
     return NextResponse.json({ error: "Missing or repeated id" }, { status: 400 });
   }
@@ -56,7 +61,7 @@ export async function POST(request) {
     return NextResponse.json({ error: "Unsupported URL" }, { status: 400 });
   }
 
-  const job = { state: "waiting", percent: null, error: null, file: null };
+  const job = { state: "waiting", percent: null, error: null, details: null, file: null, strip };
   jobs.set(id, job);
   inLine(platform, () => runJob(id, job, platform, url));
   return NextResponse.json({ ok: true });
@@ -72,20 +77,20 @@ export async function GET(request) {
     return NextResponse.json(Object.fromEntries(
       ids.map((id) => {
         const job = jobs.get(id);
-        return [id, job ? { state: job.state, percent: job.percent, error: job.error } : null];
+        return [id, job ? { state: job.state, percent: job.percent, error: job.error, details: job.details } : null];
       })
     ));
   }
 
   const id = searchParams.get("file");
   const job = jobs.get(id);
-  if (job?.state !== "ready") {
+  if (job?.state !== "ready" || !job.file) {
     return NextResponse.json({ error: "This download is not ready" }, { status: 404 });
   }
   jobs.delete(id);
   const { size } = await stat(job.file);
   const stream = createReadStream(job.file);
-  stream.on("close", () => removeFolder(path.dirname(job.file))); // sent completely, or the page went away
+  stream.on("close", () => throwAway(job)); // sent completely, or the page went away
   return new NextResponse(Readable.toWeb(stream), {
     headers: {
       "Content-Type": "video/mp4",
@@ -99,18 +104,31 @@ async function runJob(id, job, platform, url) {
   job.state = "running";
   const start = Date.now();
   log("Download", `${platform}: started ${url}`);
+  const options = {
+    onProgress: (percent) => { job.percent = percent; },
+    onDetails: async (found) => { job.details = await remember(url, found); },
+    small: job.strip === "only", // enough for small pictures, and quicker
+  };
   try {
-    job.file = await HANDLERS[platform](url, { onProgress: (percent) => { job.percent = percent; } });
+    job.file = await whileLoading(url, () => HANDLERS[platform](url, options));
+    const { size } = await stat(job.file);
+    if (job.strip) job.made = makeStrip(job.file, url);
+    if (job.strip === "only") await throwAway(job);
     job.state = "ready";
-    log("Download", `${platform}: done in ${since(start)}, ${((await stat(job.file)).size / 1e6).toFixed(1)} MB ${url}`, "good");
+    log("Download", `${platform}: ${job.strip === "only" ? "small pictures" : "done"} in ${since(start)}, ${(size / 1e6).toFixed(1)} MB ${url}`, "good");
   } catch (err) {
     log("Download", `${platform}: failed after ${since(start)}. ${err.message} ${url}`, "bad");
     job.error = err.message;
     job.state = "failed";
   }
-  setTimeout(() => {
-    if (jobs.delete(id) && job.file) removeFolder(path.dirname(job.file));
-  }, KEEP_FILES_MS).unref();
+  setTimeout(() => { if (jobs.delete(id)) throwAway(job); }, KEEP_FILES_MS).unref();
+}
+
+/** The small pictures are cut out of the file, so it stays until they are ready. */
+async function throwAway(job) {
+  await job.made;
+  if (job.file) await removeFolder(path.dirname(job.file));
+  job.file = null;
 }
 
 // ── Sites ──
@@ -127,13 +145,10 @@ async function handleTikTok(videoUrl, options) {
   // TikWM sometimes refuses a request when several come in close together
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      const apiRes = await fetch(
-        `https://www.tikwm.com/api/?url=${encodeURIComponent(videoUrl)}&hd=1`,
-        { headers: { "User-Agent": USER_AGENT, Accept: "application/json" }, signal: AbortSignal.timeout(20000) }
-      );
-      const json = await apiRes.json();
-      const playUrl = json.data?.hdplay || json.data?.play;
-      if (!playUrl) throw new Error(json.msg || "no play URL");
+      const about = await askTikWM(videoUrl, options.small ? "" : "&hd=1");
+      await options.onDetails(fromTikWM(about));
+      const playUrl = (!options.small && about.hdplay) || about.play;
+      if (!playUrl) throw new Error("no play URL");
       return await saveUrl(playUrl, "https://www.tikwm.com/", options);
     } catch (e) {
       log("Download", `TikTok: TikWM try ${attempt} of 3 failed: ${e.message}`, "warn");
@@ -196,7 +211,7 @@ async function handleReddit(videoUrl, options) {
 }
 
 // ── yt-dlp ──
-async function downloadWithYtDlp(videoUrl, { onProgress, cookieFile, args = [] } = {}) {
+async function downloadWithYtDlp(videoUrl, { onProgress, onDetails, small, cookieFile, args = [] }) {
   const dir = await makeFolder();
   try {
     if (cookieFile) {
@@ -205,10 +220,10 @@ async function downloadWithYtDlp(videoUrl, { onProgress, cookieFile, args = [] }
       await copyFile(cookieFile, copy);
       args = [...args, "--cookies", copy];
     }
-    await ytDlp(
+    const about = await ytDlp(
       [
         "--no-playlist", "--playlist-items", "1", "--match-filters", "!is_live", // a live video never ends
-        "-f", FORMAT, "-S", "res:1080", "--merge-output-format", "mp4",
+        "-f", FORMAT, "-S", small ? "res:480" : "res:1080", "--merge-output-format", "mp4",
         ...args,
         "-o", path.join(dir, "clip.%(ext)s"),
       ],
@@ -219,6 +234,7 @@ async function downloadWithYtDlp(videoUrl, { onProgress, cookieFile, args = [] }
 
     const name = (await readdir(dir)).find((f) => /^clip\.\w+$/.test(f));
     if (!name) throw new Error("No video was found at this link.");
+    await onDetails(fromYtDlp(about, detectPlatform(videoUrl)));
     return path.join(dir, name);
   } catch (err) {
     await removeFolder(dir);
@@ -227,7 +243,7 @@ async function downloadWithYtDlp(videoUrl, { onProgress, cookieFile, args = [] }
 }
 
 // ── Files ──
-async function saveUrl(url, referer, { onProgress } = {}) {
+async function saveUrl(url, referer, { onProgress }) {
   const { res } = await visit(url, isPublic, { headers: { Referer: referer }, signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
   const type = res.headers.get("content-type") || "";
   if (!res.ok || /text\/html|application\/json/.test(type)) {

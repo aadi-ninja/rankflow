@@ -11,12 +11,14 @@ New here? Read [README_FIRST.txt](README_FIRST.txt).
 | **Today** | Five topics to make today, and which watched channels have a hit |
 | **Discover** | New channels with big views, the fastest videos, hot topics, top channels |
 | **Clip Finder** | Paste ranking videos. It cuts them into clips, joins the ones that repeat, and opens each in Google Lens. Click a video to watch it with every cut marked |
-| **Library** | All topics and clips of you and your team, with the name of who found each. Download a clip, or a whole topic in order |
+| **Library** | All topics and clips of you and your team, with the views, likes and comments of each, and ideas for its label. Sorted by likes or views. Download a clip, or a whole topic in this order, with the number in the name of every file |
 | **Bulk Download** | Paste up to 100 links from TikTok, Instagram, YouTube, Reddit and Facebook. They download together and are saved in order, in Downloads or a folder you choose |
 | **Channels** | Your channels with advice made from your own numbers (make again, stop, how long), your rivals and what works for them |
 | **Plan** | Which topic goes on which channel and when, with a warning for repeats |
 
-Click any topic to see who made it, whether you made it before, and to copy a title request for Claude.
+In Today and Discover, click any topic to see who made it, whether you made it before, and to copy a title request for Claude.
+
+**Copy for Claude** on a topic in the Library makes one picture with all its clips: eight moments of each, and the ideas for its label. Paste it into Claude together with your finished video, and Claude knows which clip is which, in whatever order you cut them.
 
 ## Working together
 
@@ -41,6 +43,7 @@ Turn it on under Settings. Windows then starts `scripts/morning.mjs` every day a
 
 - Topics and clips: in the Supabase database. Once a day RankFlow copies them to `web/data/backup` on this PC, because the free database has no copies of its own.
 - Channels, plan, searches, pictures, split videos and the morning message (with your YouTube key while it is on): in `web/data` on this PC. Up to 60 split videos are kept.
+- Views, likes and comments of clips: in `web/data/details.json`, asked for again after 14 days. The small pictures for Claude: in `web/data/strips`, for 60 days.
 - `tools/yt-dlp`: RankFlow's own video downloader, updated once a day when RankFlow starts.
 
 ## Instagram

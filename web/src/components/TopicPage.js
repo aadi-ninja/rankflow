@@ -2,20 +2,15 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Face, Finders, firstName } from "@/components/Team";
-import { Confirm, Empty, Icon, LoadingShots, Picture, Spinner, formatNumber, plural, timeAgo, useToast } from "@/components/ui";
+import { Choices, Confirm, Empty, Icon, LoadingShots, Picture, Spinner, formatNumber, plural, timeAgo, useToast } from "@/components/ui";
 import { useApp } from "@/lib/app";
+import { ORDERS, inOrder, likedBy, nameOf, numberTexts, numbersOf } from "@/lib/clips";
+import { askAll, knownAbout, useDetails } from "@/lib/details";
 import { deleteClips, deleteTopic, mayDelete } from "@/lib/library";
 import { knownPicture, pictureOf } from "@/lib/pictures";
 import { detectPlatform } from "@/lib/platforms";
+import { MOST, drawSheet, stripOf } from "@/lib/sheet";
 import { isBusy, percentOf } from "@/lib/useDownloads";
-
-const COUNTED = { Instagram: "likes", Reddit: "upvotes" };
-
-// Older versions of the extension guessed the views of a TikTok from its likes, and
-// saved the title of the page instead of the text of the video
-const GUESSED_UNTIL = "2026-12-26";
-const countOf = ({ view_count, platform, created_at }) => (view_count ? `${platform === "TikTok" && created_at < GUESSED_UNTIL ? "about " : ""}${formatNumber(view_count)} ${COUNTED[platform] || "views"}` : "");
-const nameOf = ({ title, video_url }) => (/TikTok Search$|\) \| TikTok$|^TikTok - |^Untitled TikTok$/.test(title) ? video_url.match(/@[\w.-]+/)?.[0] : title) || "Untitled";
 
 // These sites often refuse to show their pictures on other websites, and their links stop working
 const needsHelp = ({ picture, platform }) => /tiktok|instagram/i.test(platform) || /^saved$|tiktokcdn|cdninstagram|fbcdn\.net|redd\.it|redditmedia\.com/.test(picture);
@@ -41,13 +36,30 @@ export function ClipPicture({ clip }) {
   return loading ? <span ref={box} className="absolute inset-0 loading" /> : <Picture src={src} large />;
 }
 
-export default function TopicPage({ topic, clips, people, downloads, onBack }) {
-  const { user } = useApp();
+/** The clips as they stand on the page. With "still" nothing moves, only new ones come at the end. */
+function usePlaces(clips, by, of, still) {
+  const [now, setNow] = useState({ by, list: [] });
+  let list = inOrder(clips, by, of);
+  if (still && now.by === by && now.list.length) {
+    const places = new Map(now.list.map((c, i) => [c.id, i]));
+    const placeOf = (c) => places.get(c.id) ?? places.size + clips.indexOf(c);
+    list = [...clips].sort((a, b) => placeOf(a) - placeOf(b));
+  }
+  if (now.by !== by || list.length !== now.list.length || list.some((c, i) => c !== now.list[i])) setNow({ by, list });
+  return list;
+}
+
+export default function TopicPage({ topic, clips: saved, people, downloads, by, onSort, onBack }) {
+  const { user, apiKey } = useApp();
   const toast = useToast();
   const [picked, setPicked] = useState(null); // ids while selecting, or null
   const [ask, setAsk] = useState(null);
-  const { status, download, downloadMany, progressOf } = downloads;
+  const [copying, setCopying] = useState(false);
+  const { status, download, downloadMany, lookAt, progressOf } = downloads;
   const progress = progressOf(topic.id);
+  const { of, waiting } = useDetails(saved, apiKey);
+  const places = usePlaces(saved || [], by, of, waiting > 0 || !!picked);
+  const clips = saved && (waiting !== null || saved.every(of)) ? places : null; // null while loading
   const canDelete = (clip) => topic.user_id === user.id || mayDelete(clip.user_id);
   const count = topic.clips.length;
 
@@ -78,6 +90,31 @@ export default function TopicPage({ topic, clips, people, downloads, onBack }) {
 
   const chosen = picked && clips ? clips.filter((c) => picked.includes(c.id)) : [];
 
+  // The small pictures are there for every clip that was downloaded lately. The others are loaded
+  // first. What viewers wrote is there too, unless the topic was opened just now.
+  async function makeSheet(list) {
+    const strips = await Promise.all(list.map(stripOf));
+    const missing = list.filter((_, i) => !strips[i]);
+    if (missing.length) await lookAt(topic, missing);
+    await askAll(saved, apiKey, "wait", 30000);
+    // Numbered like the files, also when the numbers of the clips came just now
+    const rows = inOrder(saved, by, knownAbout).map((clip, i) => ({ clip, number: i + 1, known: knownAbout(clip) })).filter(({ clip }) => list.includes(clip));
+    return drawSheet(topic.topic_name, await Promise.all(rows.map(async (row) => ({ ...row, strip: await stripOf(row.clip) }))));
+  }
+
+  async function copyForClaude(list) {
+    if (list.length > MOST) return toast(`One sheet has room for ${MOST} clips. Press Select and choose the ones in your video.`, true);
+    setCopying(true);
+    try {
+      // The browser gets the sheet later, but has to hear about it right after the click
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": makeSheet(list) })]);
+      toast("Copied. Paste it into Claude together with your video.");
+    } catch (err) {
+      toast(err.name === "NotAllowedError" ? "The sheet is ready. Click Copy for Claude once more." : err.message, true);
+    }
+    setCopying(false);
+  }
+
   return (
     <>
       <button className="btn btn-plain -ml-4 mb-3" onClick={onBack}><Icon name="back" />Library</button>
@@ -86,17 +123,26 @@ export default function TopicPage({ topic, clips, people, downloads, onBack }) {
           <h1 className="title break-words">{topic.topic_name}</h1>
           <p className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2.5 text-muted num"><Finders topic={topic} people={people} userId={user.id} size={24} /><span>{plural(count, "clip")}, {timeAgo(topic.last)}</span></p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {mayDelete(topic.user_id) && <button className="btn btn-plain btn-icon" disabled={!!progress} aria-label="Delete topic" title="Delete topic" onClick={askTopic}><Icon name="trash" /></button>}
           {count > 0 && <button className="btn" disabled={!clips || !!progress} aria-pressed={!!picked} onClick={() => setPicked(picked ? null : [])}>{picked ? "Cancel" : "Select"}</button>}
-          {count > 0 && <button className="btn btn-main" disabled={!clips || !!progress} onClick={() => downloadMany(topic, clips)}>{progress ? <Spinner /> : <Icon name="down" />}{progress ? "Downloading" : `Download all ${count}`}</button>}
+          {count > 0 && <button className="btn" disabled={!clips || !!progress || copying} title="One picture with all clips and their label ideas, to paste into Claude with your finished video" onClick={() => copyForClaude(clips)}>{copying ? <Spinner /> : <Icon name="copy" />}Copy for Claude</button>}
+          {count > 0 && <button className="btn btn-main" disabled={!clips || !!progress} onClick={() => downloadMany(topic, clips)}>{progress && !progress.looking ? <Spinner /> : <Icon name="down" />}{progress && !progress.looking ? "Downloading" : `Download all ${count}`}</button>}
         </div>
       </header>
 
       {progress && (
-        <div className="mb-7" role="progressbar" aria-valuenow={Math.round(progress.percent)} aria-label="Downloading this topic">
-          <p className="flex justify-between small num mb-2"><span>{progress.done} of {progress.total} done</span><span className="text-muted">{Math.round(progress.percent)}%</span></p>
+        <div className="mb-7" role="progressbar" aria-valuenow={Math.round(progress.percent)} aria-label={progress.looking ? "Getting pictures for Claude" : "Downloading this topic"}>
+          <p className="flex justify-between small num mb-2"><span>{progress.looking && "Getting pictures for Claude, "}{progress.done} of {progress.total} done</span><span className="text-muted">{Math.round(progress.percent)}%</span></p>
           <div className="bar bar-big"><i style={{ width: `${progress.percent}%` }} /></div>
+        </div>
+      )}
+
+      {count > 1 && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mb-6">
+          <Choices label="Order of the clips" options={ORDERS} value={by} onChange={onSort} />
+          {waiting > 0 && <span className="flex items-center gap-2 small text-muted num" role="status"><Spinner />Getting the numbers of {plural(waiting, "clip")}</span>}
+          {!waiting && by === "views" && clips?.some((c) => c.platform === "Instagram") && <span className="small text-muted">Instagram does not tell the views, so its clips come last.</span>}
         </div>
       )}
 
@@ -104,7 +150,7 @@ export default function TopicPage({ topic, clips, people, downloads, onBack }) {
         <ol className="grid-shots">
           {clips.map((clip, i) => (
             <Clip
-              key={clip.id} clip={clip} number={i + 1} status={status[clip.id]} person={people.get(clip.user_id)} mine={clip.user_id === user.id}
+              key={clip.id} clip={clip} known={of(clip)} number={i + 1} status={status[clip.id]} person={people.get(clip.user_id)} mine={clip.user_id === user.id}
               picked={picked && picked.includes(clip.id)} onPick={() => setPicked(picked.includes(clip.id) ? picked.filter((id) => id !== clip.id) : [...picked, clip.id])}
               onDownload={() => download(topic, clip, i)} onDelete={canDelete(clip) && !progress ? () => askClips([clip]) : null}
             />
@@ -117,6 +163,7 @@ export default function TopicPage({ topic, clips, people, downloads, onBack }) {
           <span className="font-semibold num px-2">{chosen.length ? `${chosen.length} selected` : "Click the clips you want"}</span>
           <button className="btn btn-small" onClick={() => setPicked(chosen.length === clips.length ? [] : clips.map((c) => c.id))}>{chosen.length === clips.length ? "None" : "All"}</button>
           <button className="btn btn-small" disabled={!chosen.length || !!progress} onClick={() => { downloadMany(topic, clips, chosen); setPicked(null); }}><Icon name="down" size={16} />Download</button>
+          <button className="btn btn-small" disabled={!chosen.length || !!progress || copying} onClick={() => copyForClaude(chosen)}><Icon name="copy" size={16} />Copy for Claude</button>
           <button className="btn btn-small btn-bad" disabled={!chosen.length || !!progress} onClick={() => askClips(chosen)}><Icon name="trash" size={16} />Delete</button>
         </div>
       )}
@@ -125,10 +172,12 @@ export default function TopicPage({ topic, clips, people, downloads, onBack }) {
   );
 }
 
-function Clip({ clip, number, status, person, mine, picked, onPick, onDownload, onDelete }) {
+function Clip({ clip, known, number, status, person, mine, picked, onPick, onDownload, onDelete }) {
   const busy = isBusy(status);
   const failed = status?.state === "failed", done = status?.state === "done";
-  const name = nameOf(clip);
+  const { text: name, own } = nameOf(clip, known);
+  const liked = likedBy(numbersOf(clip, known));
+  const numbers = [...numberTexts(clip, known), liked && `${liked} liked it`].filter(Boolean);
   const inside = (
     <>
       <ClipPicture clip={clip} />
@@ -156,12 +205,36 @@ function Clip({ clip, number, status, person, mine, picked, onPick, onDownload, 
           </div>
         )}
       </div>
-      <h2 className="mt-2.5 text-[14px] font-semibold leading-snug line-clamp-1" title={name}>{name}</h2>
-      <p className="small text-muted num flex items-center gap-1.5 mt-1 min-w-0">
-        {person && <><Face person={person} size={18} /><span className="truncate text-text">{mine ? "You" : firstName(person)}</span></>}
-        <span className="truncate">{countOf(clip) || (person ? "" : clip.platform)}</span>
-      </p>
-      {failed && <p className="small text-bad mt-1.5">{status.message}</p>}
+      {failed && <p className="small text-bad mt-2.5">{status.message}</p>}
+      {numbers.length > 0 && (
+        <ul className="numbers num mt-3" aria-label="Numbers">
+          {numbers.map((text) => { const [count, ...words] = text.split(/ (?=\D+$)/); return <li key={words[0]}><b>{count}</b> {words.join(" ")}</li>; })}
+        </ul>
+      )}
+      <div className="mt-2 -mx-2">
+        <h2>{own ? <Idea icon="text" text={name} from="The words of the clip" /> : <span className="idea text-muted">{name}</span>}</h2>
+        {known?.said?.[0] && <Idea icon="comment" text={known.said[0].text} from={`A comment with ${formatNumber(known.said[0].likes)} likes`} />}
+      </div>
+      {person && <p className="small text-muted flex items-center gap-1.5 mt-2 min-w-0"><Face person={person} size={18} /><span className="truncate">{mine ? "You" : firstName(person)}</span></p>}
     </li>
+  );
+}
+
+/** A text that could stand on the label of a clip */
+function Idea({ icon, text, from }) {
+  const toast = useToast();
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(`Copied: ${text}`);
+    } catch {
+      toast("Your browser did not allow copying.", true);
+    }
+  }
+  return (
+    <button type="button" className="idea" title={`${text}\n${from}. Click to copy.`} onClick={copy}>
+      <Icon name={icon} size={15} className="mt-0.5 text-muted" />
+      <span className="line-clamp-2 min-w-0">{text}</span>
+    </button>
   );
 }

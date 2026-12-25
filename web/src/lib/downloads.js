@@ -19,7 +19,7 @@ async function poll() {
       continue;
     }
     active.delete(id);
-    if (job?.state === "ready") download.resolve();
+    if (job?.state === "ready") download.resolve(job.details);
     else download.reject(new Error(job?.error || "RankFlow was restarted during this download. Try it again."));
   }
   if (Date.now() - answeredAt > PATIENCE_MS) {
@@ -29,25 +29,28 @@ async function poll() {
   if (active.size) setTimeout(poll, POLL_MS);
 }
 
-/** Starts a download and resolves with its id once the server has the video. */
-export async function prepareDownload(url, onUpdate) {
+/**
+ * Starts a download and resolves with { id, details } once the server has the video. With "strip"
+ * it also keeps small pictures of the clip for Claude, and with "only" it keeps nothing else.
+ */
+export async function prepareDownload(url, onUpdate, strip) {
   const id = crypto.randomUUID();
   const res = await own("/api/download", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ id, url }),
+    body: JSON.stringify({ id, url, strip }),
   });
   if (!res.ok) {
     const body = await res.json().catch(() => null);
     throw new Error(body?.error || `Download failed (HTTP ${res.status})`);
   }
-  await new Promise((resolve, reject) => {
+  const details = await new Promise((resolve, reject) => {
     active.set(id, { onUpdate, resolve, reject });
     if (active.size > 1) return;
     answeredAt = Date.now();
     setTimeout(poll, POLL_MS);
   });
-  return id;
+  return { id, details };
 }
 
 /** Puts a prepared video into the chosen folder, or into Downloads. */

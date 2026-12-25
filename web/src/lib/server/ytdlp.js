@@ -152,7 +152,7 @@ function runOnce(args, onProgress, timeoutMs) {
   return new Promise((resolve, reject) => {
     const child = spawn(tool("yt-dlp"), [
       "--ignore-config", "--no-warnings", "--progress", "--newline", "--progress-template", "download:%(progress._percent)s",
-      "--print", "after_move:INFO %(.{id,title,description,uploader,channel,duration,webpage_url,view_count,thumbnail,width,height})j", "--no-simulate", ...args,
+      "--print", "after_move:INFO %(.{id,title,description,uploader,channel,duration,webpage_url,view_count,like_count,comment_count,thumbnail,width,height})j", "--no-simulate", ...args,
     ], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     let info = {};
     let errors = "";

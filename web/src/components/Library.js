@@ -6,6 +6,8 @@ import TopicPage, { ClipPicture } from "@/components/TopicPage";
 import { Empty, Icon, PageHead, Spinner, plural, timeAgo, useToast } from "@/components/ui";
 import Welcome from "@/components/Welcome";
 import { useApp } from "@/lib/app";
+import { ORDERS } from "@/lib/clips";
+import { useDetails } from "@/lib/details";
 import { addTopic, loadLibrary, useLibrary, wantClips } from "@/lib/library";
 import { useDownloads } from "@/lib/useDownloads";
 
@@ -26,13 +28,23 @@ function readSeen() {
   }
 }
 
+const ORDER = "rf_order";
+function readOrder() {
+  const kept = localStorage.getItem(ORDER);
+  return ORDERS.some((o) => o.value === kept) ? kept : ORDERS[0].value;
+}
+
+const NEW_MS = 2 * 864e5;
+const isNew = ({ created_at }) => Date.now() - new Date(created_at) < NEW_MS;
+
 const topicInAddress = () => location.hash.match(/^#library\/(.+)$/)?.[1] || null;
 
 export default function Library({ active }) {
-  const { user } = useApp();
+  const { user, apiKey } = useApp();
   const toast = useToast();
   const { topics, clips, team, teams, loading, error } = useLibrary(user, active);
-  const downloads = useDownloads(toast);
+  const [by, setBy] = useState(readOrder);
+  const downloads = useDownloads(toast, { by, key: apiKey });
   const [query, setQuery] = useState("");
   const [person, setPerson] = useState(null);
   const [opened, setOpened] = useState(topicInAddress);
@@ -44,6 +56,14 @@ export default function Library({ active }) {
   const topic = topics?.find((t) => t.id === opened) || null;
   const chosen = people.has(person) ? person : null;
   const shown = (topics || []).filter((t) => matches(t, query) && (!chosen || t.user_id === chosen || t.clips.some((c) => c.user_id === chosen)));
+
+  // The numbers of new clips are there before their topic is opened
+  useDetails(!topic && active ? Object.values(clips).flat().filter(isNew).slice(-100) : null, apiKey);
+
+  function sortBy(order) {
+    localStorage.setItem(ORDER, order);
+    setBy(order);
+  }
 
   // The back button of the browser leaves a topic
   useEffect(() => {
@@ -85,7 +105,7 @@ export default function Library({ active }) {
       <Welcome team={team} teams={teams} loaded={!!topics} />
       {error && <p className="note note-bad mb-5 flex items-center justify-between gap-4">{error}<button className="btn btn-small" onClick={loadLibrary}>Try again</button></p>}
 
-      {topic ? <TopicPage key={topic.id} topic={topic} clips={clips[topic.id]} people={people} downloads={downloads} onBack={close} /> : (
+      {topic ? <TopicPage key={topic.id} topic={topic} clips={clips[topic.id]} people={people} downloads={downloads} by={by} onSort={sortBy} onBack={close} /> : (
         <>
           <PageHead title="Library">
             <input className="field !w-56" type="search" placeholder="Search topics" aria-label="Search topics" value={query} onChange={(e) => setQuery(e.target.value)} />

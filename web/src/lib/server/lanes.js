@@ -6,6 +6,7 @@
 const LANES = {
   TikTok: { max: 8, gapMs: 1200, laterGapMs: 1300 },
   Instagram: { max: 1, gapMs: 1000, laterGapMs: 3000 },
+  strips: { max: 2, gapMs: 0, laterGapMs: 0 }, // work on this computer, so the page stays quick
   other: { max: 8, gapMs: 0, laterGapMs: 0 },
 };
 

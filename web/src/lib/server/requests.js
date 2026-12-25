@@ -3,7 +3,7 @@ import { subscribe } from "diagnostics_channel";
 import { log } from "./log";
 
 // These come all the time, or have a line of their own. They show up when something is wrong.
-const OFTEN = /^\/(_next\/|favicon|\.well-known\/)|^\/api\/(log|store$|download$|thumbnail|clip-finder\/(picture|video|lens))|[?&](progress|keys)=/;
+const OFTEN = /^\/(_next\/|favicon|\.well-known\/)|^\/api\/(log|store$|download$|thumbnail|details$|strip|clip-finder\/(picture|video|lens))|[?&](progress|keys)=/;
 
 export function watchRequests() {
   if (globalThis.rankflowWatching) return;

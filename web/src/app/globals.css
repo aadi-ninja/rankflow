@@ -138,6 +138,11 @@ a.shot:hover, button.shot:hover { transform: translateY(-3px); }
 .clip:hover .clip-delete, .clip-delete:focus-visible { opacity: 1; }
 .clip-delete:hover { background: #ff8370; color: #2a0b05; }
 @media (hover: none) { .clip-delete { opacity: 1; } }
+/* What is known about a clip, below its picture */
+.numbers { display: grid; grid-template-columns: repeat(2, auto); justify-content: start; gap: 2px 14px; font-size: 13px; color: var(--color-muted); white-space: nowrap; }
+.numbers b { color: var(--color-text); font-weight: 700; }
+.idea { display: flex; gap: 7px; width: 100%; padding: 5px 8px; border-radius: 9px; font-size: 14px; font-weight: 500; line-height: 1.35; text-align: left; overflow-wrap: anywhere; transition: background-color 0.14s; }
+button.idea:hover { background: var(--color-raised); }
 .clip-bar { position: absolute; z-index: 2; inset: auto 0 0 0; display: grid; gap: 7px; padding: 34px 12px 13px; border-radius: 0 0 16px 16px; background: linear-gradient(transparent, rgb(0 0 0 / 0.86) 45%); }
 .picked-bar { position: fixed; z-index: 45; left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 10px; border-radius: 18px; max-width: calc(100vw - 24px); overflow-x: auto; white-space: nowrap; }
 
