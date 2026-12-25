@@ -36,7 +36,7 @@ test("numbers come first, then the comments, both in the order of the page", asy
   assert.equal(waited.at(-1), 0);
   const { at, ...goat } = known["TikTok 101"];
   assert.ok(Date.now() - at < 20000);
-  assert.deepEqual(goat, { views: 5000, likes: 500, comments: 30, shares: 4, seconds: 12, text: "He took the hat #goat", by: "@goat", said: [{ text: "that goat is a thief", likes: 900 }] });
+  assert.deepEqual(goat, { views: 5000, likes: 500, comments: 30, shares: 4, seconds: 12, text: "He took the hat #goat", by: "@goat", said: [{ text: "that goat is a thief", likes: 900 }], story: [] });
   asked = [];
   assert.equal((await detailsFor([TIKTOK(101), TIKTOK(102)])).wait, 0);
   assert.deepEqual(asked, [], "nobody is asked twice");

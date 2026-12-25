@@ -1,7 +1,7 @@
 // What a clip tells: its numbers, its place, the name of its file, and ideas for its label.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fileName, inOrder, labelComments, likedBy, nameOf, numberTexts, numbersOf, ownText } from "@/lib/clips";
+import { fileName, inOrder, labelComments, likedBy, nameOf, numberTexts, numbersOf, ownText, storyComments } from "@/lib/clips";
 import { videoName } from "@/lib/platforms";
 
 const clip = (platform, view_count, more = {}) => ({ platform, view_count, title: "", video_url: "https://www.tiktok.com/@goat/video/1", created_at: "2026-12-27", ...more });
@@ -85,6 +85,17 @@ test("comments that could stand on a label, the most liked first", () => {
   assert.deepEqual(labelComments([say("he is so done", 9)]), [], "nobody liked it");
   assert.deepEqual(labelComments([say("He flew!", 20), say("he flew", 50)]), [say("he flew", 50)], "each one once");
   assert.equal(labelComments(Array.from({ length: 9 }, (_, i) => say(`he jumped ${"so ".repeat(i)}high`))).length, 5);
+});
+
+test("comments that tell what happens, without those that are used already", () => {
+  const c = (text, likes) => ({ text, likes });
+  const label = c("Bro turned into Mike Tyson at the end", 600);
+  const told = storyComments([
+    c("I have been laughing at this for 5 minutes now", 5000), c("the way he thought nobody was watching 😭", 90), label,
+    c("why is no one talking about the dog that just did a backflip", 15000), c("so good 😂", 9000), c("How the dog was moving:", 80),
+    c("el perro se cayó cuando vio la pelota", 700), c("he was so scared when it moved", 2), c("Forgive me.\nForgive him.\nForgive them all.", 900),
+  ], { without: [label] }).map((s) => s.text);
+  assert.deepEqual(told, ["why is no one talking about the dog that just did a backflip", "the way he thought nobody was watching 😭", "How the dog was moving:"]);
 });
 
 test("a video has the same name in every link to it", () => {

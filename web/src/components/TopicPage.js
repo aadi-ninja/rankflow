@@ -126,7 +126,7 @@ export default function TopicPage({ topic, clips: saved, people, downloads, by, 
         <div className="flex flex-wrap items-center gap-2">
           {mayDelete(topic.user_id) && <button className="btn btn-plain btn-icon" disabled={!!progress} aria-label="Delete topic" title="Delete topic" onClick={askTopic}><Icon name="trash" /></button>}
           {count > 0 && <button className="btn" disabled={!clips || !!progress} aria-pressed={!!picked} onClick={() => setPicked(picked ? null : [])}>{picked ? "Cancel" : "Select"}</button>}
-          {count > 0 && <button className="btn" disabled={!clips || !!progress || copying} title="One picture with all clips and their label ideas, to paste into Claude with your finished video" onClick={() => copyForClaude(clips)}>{copying ? <Spinner /> : <Icon name="copy" />}Copy for Claude</button>}
+          {count > 0 && <button className="btn" disabled={!clips || !!progress || copying} title="One picture with all clips and ideas for their labels and story texts, to paste into Claude with your finished video" onClick={() => copyForClaude(clips)}>{copying ? <Spinner /> : <Icon name="copy" />}Copy for Claude</button>}
           {count > 0 && <button className="btn btn-main" disabled={!clips || !!progress} onClick={() => downloadMany(topic, clips)}>{progress && !progress.looking ? <Spinner /> : <Icon name="down" />}{progress && !progress.looking ? "Downloading" : `Download all ${count}`}</button>}
         </div>
       </header>

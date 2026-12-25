@@ -1,5 +1,6 @@
 // Runs the heavy picture work in its own thread, so the website never waits for it.
 import { parentPort } from "worker_threads";
+import { textOn } from "./overlay.mjs";
 import { ownFrames } from "./repeats.mjs";
 import { splitVideo } from "./splitter.mjs";
 import { SAME_CLIP, clearPictures, prepare, similarity } from "./matcher.mjs";
@@ -44,7 +45,9 @@ function prepared(video) {
   if (!clips) {
     const frames = [];
     for (let i = 0; i < video.frames.length; i += video.frameSize) frames.push(video.frames.subarray(i, i + video.frameSize));
-    clips = video.clips.map((clip) => prepare(ownFrames(frames, clip), video.box, video));
+    const own = video.clips.map((clip) => ownFrames(frames, clip));
+    const text = textOn(own);
+    clips = own.map((list, i) => prepare(list, video.box, video, text[i]));
   }
   if (name) {
     kept.delete(name);

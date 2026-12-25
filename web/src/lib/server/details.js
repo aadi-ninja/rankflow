@@ -1,7 +1,7 @@
 // What the site says about a clip: how many people saw and liked it, its own text, and the
-// comments that could stand on a label. Kept in data/details.json, so a site is asked about
+// comments that could stand on a label or tell its story. Kept in data/details.json, so a site is asked about
 // a clip only once in two weeks. Every download tells the same, without asking again.
-import { labelComments } from "@/lib/clips";
+import { labelComments, storyComments } from "@/lib/clips";
 import { formatViews } from "@/lib/numbers";
 import { videoName } from "@/lib/platforms";
 import { getAnyVideos, getComments } from "@/lib/youtube";
@@ -22,7 +22,7 @@ const SAVE_MS = 2000; // many answers come close together, and are written once
 const state = (globalThis.rankflowDetails ??= { known: null, saving: null });
 const say = (text, kind) => log("Details", text, kind);
 
-/** name of the video -> { at, views, likes, comments, shares, seconds, text, by, said, gone } */
+/** name of the video -> { at, views, likes, comments, shares, seconds, text, by, said, story, gone } */
 const all = () => (state.known ??= readStore("details", {}).catch((err) => { say(`could not be read: ${err.message}`, "warn"); return {}; })
   .then((kept) => Object.fromEntries(Object.entries(kept).filter(([, d]) => Date.now() - d.at < FORGET_MS))));
 
@@ -119,8 +119,9 @@ function askSaid(name, said, key) {
   const [site, id] = name.split(" ");
   return lookUp(site, `${name}, comments`, "Details", async () => {
     const comments = await said(id, key);
-    const { said: good } = await keep(name, { said: labelComments(comments) });
-    return `${good.length} label ideas in ${comments.length} comments`;
+    const good = labelComments(comments);
+    const { story } = await keep(name, { said: good, story: storyComments(comments, { without: good }) });
+    return `${good.length} label ideas and ${story.length} for the story in ${comments.length} comments`;
   });
 }
 
@@ -139,7 +140,7 @@ export async function detailsFor(links, key) {
     for (const name of [...names].reverse()) {
       const now = known[name], site = ASK[name.split(" ")[0]];
       if (!site?.[what] || (site.needsKey && !key) || now?.gone) continue;
-      if (what === "said" ? now?.said || !now?.comments : isFresh(now)) continue;
+      if (what === "said" ? now?.story || !now?.comments : isFresh(now)) continue;
       const wait = (what === "said" ? askSaid : askAbout)(name, site[what], key);
       if (!wait) continue;
       waits.push(wait);

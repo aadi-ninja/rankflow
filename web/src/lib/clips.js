@@ -106,16 +106,40 @@ const NOT_A_LABEL = /^(?:the|that) \w+ (?:one|clip|part)\b|\bthank(?:s| you)\b|^
 // Common words of languages that also use our letters
 const FOREIGN = /[ñãõçğışßøåæœżźłęąćśěřůőű¿¡]|(?:^|\s)(?:que|como|pero|por|para|una|los|las|está|esta|del|muy|yo|mi|jaja\w*|yang|aku|gak|nya|itu|kok|ada|não|nao|você|voce|uma|isso|und|ich|nicht|das|ist|der|est|les|pas|mais|avec|je|bir|ne|bu|için|ve|ako|ang|ng|sa|ba|hai|ka|ki|ko|kya|bhai|nhi|wo)(?=\s|[!?.,]|$)/i;
 
+const tidyComment = (raw) => raw.replace(/\[[a-z]+\]/gi, " ").replace(/@[\w.]+/g, " ").replace(/\s+/g, " ").trim();
+const inEnglish = (text) => (text.match(/[a-z]/gi)?.length || 0) === letters(text) && !FOREIGN.test(text);
+
 /** The most liked comments that could stand on a label: [{ text, likes }] */
 export function labelComments(comments, { most = 5, fewestLikes = 10 } = {}) {
   const found = new Map();
   for (const { text: raw, likes } of comments) {
     if (likes < fewestLikes) continue;
-    const text = raw.replace(/\[[a-z]+\]/gi, " ").replace(/@[\w.]+/g, " ").replace(/\s+/g, " ").trim();
-    const count = letters(text);
-    if (count < 3 || text.length > LONGEST_LABEL || (text.match(/[a-z]/gi)?.length || 0) < count || NOT_A_LABEL.test(text) || FOREIGN.test(text)) continue;
+    const text = tidyComment(raw);
+    if (letters(text) < 3 || text.length > LONGEST_LABEL || !inEnglish(text) || NOT_A_LABEL.test(text)) continue;
     const key = text.toLowerCase().replace(/[^a-z]/g, "");
     if ((found.get(key)?.likes || 0) < likes) found.set(key, { text, likes });
   }
   return [...found.values()].sort((a, b) => b.likes - a.likes).slice(0, most);
+}
+
+const LONGEST_STORY = 150;
+const WHO = /\b(?:he|she|his|her|him|they|their|them|bro|dude|homie|the (?:\w+ )?(?:dog|cat|bird|goat|horse|cow|animal|guy|man|woman|lady|girl|boy|kid|baby|dad|mom|friend|one)|it(?:'s)?)\b/i;
+const WHAT_HAPPENS = /\b(?:when|after|before|then|until|at the (?:end|start|beginning)|thought|turned|reali[sz]\w*|still|almost|started|suddenly|instead|while|just did|tried|forgot|scared|way (?:he|she|they|it))\b|\b\d:\d\d\b/i;
+const TO_SOMEBODY = /^(?:i|i'?m|i'?ve|i'?d|my|me|we|you|your|sorry|please|forgive|did (?:you|anyone)|anyone|who else|love)\b/i;
+
+/** Comments that tell what happens in the clip, for texts that build its story: [{ text, likes }]. "without" are already used. */
+export function storyComments(comments, { most = 4, fewestLikes = 5, without = [] } = {}) {
+  const used = new Set(without.map((c) => c.text));
+  const found = [];
+  for (const { text: raw, likes } of comments) {
+    if (likes < fewestLikes || (raw.match(/\n/g)?.length || 0) > 1) continue;
+    const text = tidyComment(raw);
+    if (used.has(text) || text.length > LONGEST_STORY || text.split(" ").length < 5 || !inEnglish(text) || NOT_A_LABEL.test(text)) continue;
+    const plain = text.replace(/[’`]/g, "'");
+    if (!WHO.test(plain) && !WHAT_HAPPENS.test(plain)) continue;
+    used.add(text);
+    // A comment that tells more is worth as much as one with ten times the likes
+    found.push({ text, likes, worth: Math.log10(likes + 1) + (WHO.test(plain) ? 0.8 : 0) + (WHAT_HAPPENS.test(plain) ? 1 : 0) - (TO_SOMEBODY.test(plain) ? 1.5 : 0) });
+  }
+  return found.sort((a, b) => b.worth - a.worth).slice(0, most).map(({ text, likes }) => ({ text, likes }));
 }

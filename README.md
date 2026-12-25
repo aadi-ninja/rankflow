@@ -18,7 +18,7 @@ New here? Read [README_FIRST.txt](README_FIRST.txt).
 
 In Today and Discover, click any topic to see who made it, whether you made it before, and to copy a title request for Claude.
 
-**Copy for Claude** on a topic in the Library makes one picture with all its clips: eight moments of each, and the ideas for its label. Paste it into Claude together with your finished video, and Claude knows which clip is which, in whatever order you cut them.
+**Copy for Claude** on a topic in the Library makes one picture with all its clips: eight moments of each, and the ideas for its label and for short texts that build its story, from the comments of the clip (TikTok and YouTube). Paste it into Claude together with your finished video, and Claude knows which clip is which, in whatever order you cut them.
 
 ## Working together
 

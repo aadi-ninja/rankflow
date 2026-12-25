@@ -15,8 +15,9 @@ const PATCH = 0.6; // of the shorter side of the picture
 /**
  * Frames ready to compare. "stretch" is how much wider than tall a pixel of the
  * small frame really is, because small frames always have the shape of a Short.
+ * "text" are the points that stand on the picture, see overlay.mjs. They are left out.
  */
-export function prepare(frames, box, { width, height }) {
+export function prepare(frames, box, { width, height }, text = null) {
   const stretch = (width / W) / (height / H);
   const views = new Array(frames.length);
   // Made when first needed, because most frames are never looked at
@@ -25,12 +26,12 @@ export function prepare(frames, box, { width, height }) {
       const i = typeof key === "string" ? Number(key) : NaN;
       if (!Number.isInteger(i)) return list[key];
       if (i < 0 || i >= frames.length) return undefined;
-      return (list[i] ??= makeView(frames[i], box, stretch));
+      return (list[i] ??= makeView(frames[i], box, stretch, text));
     },
   });
 }
 
-function makeView(frame, box, stretch) {
+function makeView(frame, box, stretch, text) {
   const w = box.right - box.left;
   const h = box.bottom - box.top;
   const light = new Float32Array(w * h);
@@ -38,30 +39,36 @@ function makeView(frame, box, stretch) {
     const p = ((box.top + y) * W + box.left + x) * 3;
     light[y * w + x] = 0.3 * frame[p] + 0.59 * frame[p + 1] + 0.11 * frame[p + 2];
   }
-  const view = { light: detail(light, w, h), w, h, wide: w * stretch, stretch };
+  let off = null;
+  if (text) {
+    off = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) off[y * w + x] = text[(box.top + y) * W + box.left + x];
+  }
+  const view = { light: detail(light, w, h, off, Math.max(3, Math.round(Math.min(w, h) * 0.09))), plain: light, fine: null, grids: {}, off, w, h, wide: w * stretch, stretch, patch: null, squares: null };
   const side = Math.min(view.wide, h) * PATCH;
   view.patch = sample(view, (view.wide - side) / 2, (h - side) / 2, side);
   return view;
 }
 
-// Takes away soft shading, which looks alike in many pictures, and keeps the detail
-function detail(light, w, h) {
-  const r = Math.max(3, Math.round(Math.min(w, h) * 0.09));
-  const sums = new Float64Array((w + 1) * (h + 1));
+// Takes away soft shading, which looks alike in many pictures, and keeps what is smaller than r
+function detail(light, w, h, off, r) {
+  const sums = new Float64Array((w + 1) * (h + 1)), many = new Int32Array((w + 1) * (h + 1));
   for (let y = 0; y < h; y++) {
-    let row = 0;
+    let row = 0, n = 0;
     for (let x = 0; x < w; x++) {
-      row += light[y * w + x];
+      if (!off?.[y * w + x]) { row += light[y * w + x]; n++; }
       sums[(y + 1) * (w + 1) + x + 1] = sums[y * (w + 1) + x + 1] + row;
+      many[(y + 1) * (w + 1) + x + 1] = many[y * (w + 1) + x + 1] + n;
     }
   }
   const out = new Float32Array(w * h);
   for (let y = 0; y < h; y++) {
     const y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
     for (let x = 0; x < w; x++) {
+      if (off?.[y * w + x]) continue;
       const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1);
-      const total = sums[y1 * (w + 1) + x1] - sums[y0 * (w + 1) + x1] - sums[y1 * (w + 1) + x0] + sums[y0 * (w + 1) + x0];
-      out[y * w + x] = light[y * w + x] - total / ((y1 - y0) * (x1 - x0));
+      const at = (list) => list[y1 * (w + 1) + x1] - list[y0 * (w + 1) + x1] - list[y1 * (w + 1) + x0] + list[y0 * (w + 1) + x0];
+      out[y * w + x] = light[y * w + x] - at(sums) / at(many);
     }
   }
   return out;
@@ -124,6 +131,10 @@ function bestFit(patch, view) {
 const spread = (list, count) => Array.from({ length: Math.min(count, list.length) }, (_, i) => Math.floor(((i + 0.5) * list.length) / Math.min(count, list.length)));
 
 const SECOND = 10; // frames per second
+const CLOSER = 5; // so many places are looked at closely
+const SURE = 0.8;
+const MAYBE = 0.42; // below this nobody looks at the small details
+const MIRRORED = 0.12; // a mirrored picture fits by luck more often, so it has to fit better
 
 /**
  * 0 to 1: how sure it is that two clips show the same moment.
@@ -131,7 +142,8 @@ const SECOND = 10; // frames per second
  *
  * One frame can fit another by luck. So the best places are checked again with
  * a bigger part of the picture, and with the frames before and after it: in the
- * same clip everything keeps fitting in the same place.
+ * same clip everything keeps fitting in the same place. Blurry pictures still do
+ * that by luck sometimes, so in the end the small details have to agree too.
  */
 export function similarity(a, b) {
   if (a.length < 3 || b.length < 3) return 0;
@@ -144,16 +156,27 @@ export function similarity(a, b) {
     }
   }
   found.sort((x, y) => y.score - x.score);
-  let best = 0;
+  const good = [];
   for (const hit of found.slice(0, 40)) {
     if (hit.score < 0.3) break;
-    best = Math.max(best, confirm(hit));
-    if (best > 0.8) break;
+    const place = findPlace(hit);
+    if (place.score > SURE) {
+      const sure = confirm(place).score;
+      if (sure > SURE) return sure;
+    }
+    good.push(place);
   }
-  return best;
+  good.sort((x, y) => y.score - x.score);
+  let best = { score: 0 };
+  for (const place of good.slice(0, CLOSER)) {
+    const now = confirm(place);
+    if (now.score > best.score) best = now;
+  }
+  if (best.score > SURE) return best.score;
+  return best.score < MAYBE ? 0 : inDetail(best);
 }
 
-function confirm({ from, to, i, j, left, top, side, mirror }) {
+function findPlace({ from, to, i, j, left, top, side, mirror }) {
   const a = from[i];
   // Where the pictures lie on top of each other
   const own = Math.min(a.wide, a.h) * PATCH;
@@ -175,44 +198,108 @@ function confirm({ from, to, i, j, left, top, side, mirror }) {
     else if (step > 0.5) step = 0.5;
     else break;
   }
-  const scores = [];
-  for (let d = -0.8 * SECOND; d <= 0.8 * SECOND; d += 2) {
-    const x = from[i + d];
-    const y = to[j + shift + d];
-    if (x && y) scores.push(overlap(x, y, place, own));
-  }
-  return scores.length < 3 ? 0 : scores.reduce((s, v) => s + v, 0) / scores.length;
+  return { from, to, i, j, shift, place, own, mirror, score };
 }
 
+const AROUND = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+// The frames before and after it. Two copies are up to a tenth of a second apart, and a fast
+// camera moves far in that time, so every frame may lie a little beside its place.
+function confirm({ from, to, i, j, shift, place, own, mirror }) {
+  const pairs = [];
+  for (let d = -0.8 * SECOND; d <= 0.8 * SECOND; d += 2) {
+    const a = from[i + d];
+    let best = null;
+    for (const dt of a ? [0, -1, 1] : []) {
+      const b = to[j + shift + d + dt];
+      if (!b) continue;
+      let now = { a, b, place, score: overlap(a, b, place, own) };
+      for (let steps = 0; steps < 4; steps++) {
+        let next = null;
+        for (const [dx, dy] of AROUND) {
+          const beside = { ...place, x: now.place.x + dx, y: now.place.y + dy };
+          const score = overlap(a, b, beside, own);
+          if (score > now.score + 0.01) { next = { a, b, place: beside, score }; break; }
+        }
+        if (!next) break;
+        now = next;
+      }
+      if (!best || now.score > best.score) best = now;
+    }
+    if (best) pairs.push(best);
+  }
+  if (pairs.length < 4) return { score: 0 };
+  return { pairs, own, score: average(pairs.map((p) => p.score)) - (mirror ? MIRRORED : 0) };
+}
+
+const average = (list) => list.reduce((sum, value) => sum + value, 0) / list.length;
+
+// The same frames once more with all their points, half for the picture and half for its small details
+function inDetail({ pairs, own }) {
+  return average(pairs.map(({ a, b, place }) => {
+    let best = 0;
+    for (const grow of [0.98, 1, 1.02]) for (const dx of [-1, 0, 1]) for (const dy of [-1, 0, 1]) {
+      const middle = (own * place.scale * (1 - grow)) / 2;
+      const p = { ...place, scale: place.scale * grow, x: place.x + dx + middle, y: place.y + dy + middle };
+      best = Math.max(best, (overlap(a, b, p, own, "light", 64) + overlap(a, b, p, own, "fine", 64)) / 2);
+    }
+    return best;
+  }));
+}
+
+// The points of a frame that are looked at, always the same ones, so they are read only once
+function gridOf(view, kind, cells) {
+  const name = kind + cells;
+  if (view.grids[name]) return view.grids[name];
+  const light = lightOf(view, kind);
+  const values = new Float32Array(cells * cells).fill(NaN); // text stays "not a number"
+  for (let r = 0; r < cells; r++) for (let c = 0; c < cells; c++) {
+    const p = (((r + 0.5) * view.h) / cells | 0) * view.w + (((c + 0.5) * view.w) / cells | 0);
+    if (!view.off?.[p]) values[r * cells + c] = light[p];
+  }
+  return (view.grids[name] = values);
+}
+
+// "fine" are only the small details. They are made when first needed, for doubtful pairs
+const lightOf = (view, kind) => (kind === "light" ? view.light : (view.fine ??= detail(view.plain, view.w, view.h, view.off, 4)));
+
+const columns = new Int32Array(64);
+
 // How well the shared part of two frames fits, from -1 to 1
-function overlap(a, b, { scale, x, y, mirror }, own) {
-  const CELLS = 28;
+function overlap(a, b, { scale, x, y, mirror }, own, kind = "light", cells = 28) {
+  const grid = gridOf(a, kind, cells);
+  const light = lightOf(b, kind);
+  const { off, w, h } = b;
   // The patch starts at (px, py) in a. A point of a lands in b at x + (point - px) * scale
   const px = (a.wide - own) / 2;
   const py = (a.h - own) / 2;
+  for (let c = 0; c < cells; c++) {
+    const across = ((c + 0.5) * a.wide) / cells - px;
+    const bx = x + (mirror ? own - across : across) * scale;
+    columns[c] = bx < 0 || bx >= b.wide ? -1 : (bx / b.stretch) | 0;
+  }
   let sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0, n = 0;
-  for (let r = 0; r < CELLS; r++) {
-    const ay = ((r + 0.5) * a.h) / CELLS;
-    const by = y + (ay - py) * scale;
-    if (by < 0 || by >= b.h) continue;
-    for (let c = 0; c < CELLS; c++) {
-      const ax = ((c + 0.5) * a.wide) / CELLS;
-      const across = mirror ? own - (ax - px) : ax - px;
-      const bx = x + across * scale;
-      if (bx < 0 || bx >= b.wide) continue;
-      const va = a.light[(ay | 0) * a.w + ((ax / a.stretch) | 0)];
-      const vb = b.light[(by | 0) * b.w + ((bx / b.stretch) | 0)];
+  for (let r = 0; r < cells; r++) {
+    const by = y + (((r + 0.5) * a.h) / cells - py) * scale;
+    if (by < 0 || by >= h) continue;
+    const row = (by | 0) * w;
+    for (let c = 0; c < cells; c++) {
+      if (columns[c] < 0) continue;
+      const va = grid[r * cells + c];
+      if (va !== va || (off !== null && off[row + columns[c]] === 1)) continue;
+      const vb = light[row + columns[c]];
       sa += va; sb += vb; saa += va * va; sbb += vb * vb; sab += va * vb; n++;
     }
   }
-  if (n < CELLS * CELLS * 0.2) return 0;
+  if (n < cells * cells * 0.2) return 0;
   const va = saa - (sa * sa) / n;
   const vb = sbb - (sb * sb) / n;
-  if (va / n < 9 || vb / n < 9) return 0; // plain picture
+  const plain = kind === "light" ? 9 : 0.5; // of nearly one colour
+  if (va / n < plain || vb / n < plain) return 0;
   return (sab - (sa * sb) / n) / Math.sqrt(va * vb);
 }
 
-export const SAME_CLIP = 0.42;
+export const SAME_CLIP = 0.45;
 
 /** Up to four sharp moments of a clip, in seconds, spread over its camera shots. */
 export function clearPictures(frames, video, clip) {
