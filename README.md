@@ -25,7 +25,7 @@ In Today and Discover, click any topic to see who made it, whether you made it b
 A team shares one library. In the Library, **Work together** starts a team and gives you a message for your friends: the download, the steps, and the team code. After that:
 
 - Everybody sees and downloads all topics and clips of the team. Each one shows who found it, and new ones appear by themselves.
-- In the extension, everybody can start a topic or add to one of a friend. Before clips go into a topic from another day, it asks whether to add to it or to start a new one.
+- In the extension, everybody can start a topic or add to one of a friend. Before clips go into a topic that already has some, it asks whether to add to it or to start a new one.
 - Everybody deletes only what is theirs. The owner of the team can delete everything, remove people, and gets a new code when they do.
 - Leaving a team deletes nothing. Everybody keeps their own topics.
 - Something deleted by mistake? Settings, **Copy of your library**, brings it back for 30 days.

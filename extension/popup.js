@@ -83,14 +83,14 @@ function freeName(name) {
   return `${start} ${n}`;
 }
 
-/** Opens a topic. One from another day with clips in it may be meant for another video, so that one is asked about first. */
+/** Opens a topic. One with clips in it may be meant for another video, so that one is asked about first. */
 async function openOrAsk(topic) {
+  if (!topic.clips) return showTopic(await ask("OPEN_TOPIC", { topic }));
   const made = new Date(topic.created_at), now = new Date();
-  if (!topic.clips || made.toDateString() === now.toDateString()) return showTopic(await ask("OPEN_TOPIC", { topic }));
-  const day = made.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: made.getFullYear() === now.getFullYear() ? undefined : "numeric" });
+  const day = made.toDateString() === now.toDateString() ? "today" : "on " + made.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: made.getFullYear() === now.getFullYear() ? undefined : "numeric" });
   const topicName = freeName(topic.topic_name);
-  $("again-name").textContent = `"${topic.topic_name}" is an older topic`;
-  $("again-text").textContent = `It already has ${clips(topic.clips)}. ${topic.by_name || "You"} started it on ${day}.`;
+  $("again-name").textContent = `"${topic.topic_name}" already has ${clips(topic.clips)}`;
+  $("again-text").textContent = `${topic.by_name || "You"} started it ${day}.`;
   $("again-new").textContent = `Your new clips stay separate, in "${topicName}".`;
   $("start-new").onclick = () => busy($("start-new"), async () => showTopic(await ask("CREATE_SESSION", { topicName })));
   $("add-to-it").onclick = () => busy($("add-to-it"), async () => showTopic(await ask("OPEN_TOPIC", { topic })));
