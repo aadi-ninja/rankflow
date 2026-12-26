@@ -18,6 +18,8 @@ New here? Read [README_FIRST.txt](README_FIRST.txt).
 
 In Today and Discover, click any topic to see who made it, whether you made it before, and to copy a title request for Claude. **Most viewed** or **Newest** sorts its Shorts, and next to it you choose how old they may be. Shorts under 10K views are left out.
 
+A clip that could not be downloaded gets a **Copy link** button, to paste its link into another downloader.
+
 **Copy for Claude** on a topic in the Library makes one picture with all its clips: eight moments of each, and the ideas for its label and for short texts that build its story, from the comments of the clip (TikTok and YouTube). Paste it into Claude together with your finished video, and Claude knows which clip is which, in whatever order you cut them.
 
 ## Working together

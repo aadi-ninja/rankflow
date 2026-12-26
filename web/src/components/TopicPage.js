@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Face, Finders, firstName } from "@/components/Team";
-import { Choices, Confirm, Empty, Icon, LoadingShots, Picture, Spinner, formatNumber, plural, timeAgo, useToast } from "@/components/ui";
+import { Choices, Confirm, CopyLink, Empty, Icon, LoadingShots, Picture, Spinner, formatNumber, plural, timeAgo, useToast } from "@/components/ui";
 import { useApp } from "@/lib/app";
 import { ORDERS, inOrder, likedBy, nameOf, numberTexts, numbersOf } from "@/lib/clips";
 import { askAll, knownAbout, useDetails } from "@/lib/details";
@@ -207,6 +207,7 @@ function Clip({ clip, known, number, status, person, mine, picked, onPick, onDow
       </div>
       {failed && <p className="small text-bad mt-2.5">{status.message}</p>}
       {restsUntil(status) && <p className="small text-muted mt-2.5">YouTube says no right now. Next try at {restsUntil(status)}, by itself.</p>}
+      {(failed || restsUntil(status)) && <CopyLink url={clip.video_url} className="mt-2.5" />}
       {numbers.length > 0 && (
         <ul className="numbers num mt-3" aria-label="Numbers">
           {numbers.map((text) => { const [count, ...words] = text.split(/ (?=\D+$)/); return <li key={words[0]}><b>{count}</b> {words.join(" ")}</li>; })}

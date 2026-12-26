@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Icon, PageHead, Spinner, plural, useToast } from "@/components/ui";
+import { CopyLink, Icon, PageHead, Spinner, plural, useToast } from "@/components/ui";
 import { canPickFolder, checkFolder, forgetFolder, keptFolder, pickFolder } from "@/lib/folder";
 import { videoLinks } from "@/lib/platforms";
 import { isBusy, percentOf, restsUntil, useDownloads } from "@/lib/useDownloads";
@@ -119,6 +119,7 @@ function Row({ clip, number, status, busy, onAgain }) {
         {state === "failed" && <p className="small text-bad mt-1">{status.message}</p>}
       </div>
       <span className={`small font-semibold num flex-none flex items-center gap-1.5 ${state === "done" ? "text-good" : state === "failed" ? "text-bad" : "text-muted"}`}>{state === "done" && <Icon name="check" size={16} />}{saying}</span>
+      {(state === "failed" || until) && <CopyLink url={clip.video_url} className="flex-none -my-1" />}
       {state === "failed" && !busy && <button className="btn btn-plain btn-icon -my-2" aria-label={`Try video ${number} again`} title="Try again" onClick={onAgain}><Icon name="refresh" /></button>}
     </li>
   );

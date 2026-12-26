@@ -128,6 +128,20 @@ export function VideoCard({ video, badge, picked, onPick, children }) {
   );
 }
 
+/** For a video that RankFlow could not download: its link, to paste into another downloader. */
+export function CopyLink({ url, className = "" }) {
+  const toast = useToast();
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(url.split("#")[0]); // what is behind # is only for RankFlow
+      toast("Link copied. Paste it into another downloader.");
+    } catch {
+      toast("Your browser did not allow copying.", true);
+    }
+  }
+  return <button type="button" className={`btn btn-small ${className}`} onClick={copy}><Icon name="copy" size={16} />Copy link</button>;
+}
+
 export function LoadingShots({ count = 10 }) {
   return <div className="grid-shots" aria-hidden="true">{Array.from({ length: count }, (_, i) => <div key={i} className="shot loading" />)}</div>;
 }
