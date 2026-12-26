@@ -23,14 +23,21 @@ export async function searchMarket(days, apiKey, options) {
   return { missed };
 }
 
-/** Ranking videos about one topic, from the last months. */
-export async function searchTopic(topic, apiKey) {
-  const name = `topic:${[...topicWords(topic)].sort().join(" ") || topic.toLowerCase()}`;
+const asking = new Map(); // a search that is still running is not paid for twice
+
+/** The most viewed ranking videos about one topic, posted in the last days. */
+export async function searchTopic(topic, days, apiKey) {
+  const name = `topic:${[...topicWords(topic)].sort().join(" ") || topic.toLowerCase()}|${days}`;
   const saved = getStore("searches")?.[name];
   if (saved && Date.now() - saved.at < DAY / 2) return saved.videos;
-  const videos = await getVideos(await searchVideos({ q: `ranking ${topic}`, days: 120, max: 30 }, apiKey), apiKey);
-  keepSearch(name, { videos });
-  return videos;
+  if (!asking.has(name)) {
+    asking.set(name, (async () => {
+      const videos = await getVideos(await searchVideos({ q: `ranking ${topic}`, days }, apiKey), apiKey);
+      keepSearch(name, { videos });
+      return videos;
+    })().finally(() => asking.delete(name)));
+  }
+  return asking.get(name);
 }
 
 /** Looks at watched channels again. */

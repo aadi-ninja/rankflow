@@ -16,7 +16,7 @@ New here? Read [README_FIRST.txt](README_FIRST.txt).
 | **Channels** | Your channels with advice made from your own numbers (make again, stop, how long), your rivals and what works for them |
 | **Plan** | Which topic goes on which channel and when, with a warning for repeats |
 
-In Today and Discover, click any topic to see who made it, whether you made it before, and to copy a title request for Claude.
+In Today and Discover, click any topic to see who made it, whether you made it before, and to copy a title request for Claude. **Most viewed** or **Newest** sorts its Shorts, and next to it you choose how old they may be. Shorts under 10K views are left out.
 
 **Copy for Claude** on a topic in the Library makes one picture with all its clips: eight moments of each, and the ideas for its label and for short texts that build its story, from the comments of the clip (TikTok and YouTube). Paste it into Claude together with your finished video, and Claude knows which clip is which, in whatever order you cut them.
 
