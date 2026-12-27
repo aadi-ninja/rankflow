@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Empty, Icon, PageHead, Glow, Picture, Spinner, plural, timeAgo, useToast } from "@/components/ui";
+import { Empty, Icon, PageHead, Glow, Picture, Sheet, Spinner, plural, timeAgo, useToast } from "@/components/ui";
 import VideoCheck, { cutList } from "@/components/VideoCheck";
 import Viewers, { CommentList, Said, byFavourite, placeName, useViewers, youtubeId } from "@/components/Viewers";
 import Watching from "@/components/Watching";
@@ -176,12 +176,24 @@ function buildClips(job, notes) {
   return clips.sort((a, b) => (job.done ? b.uses - a.uses : 0) || a.order - b.order || a.start - b.start);
 }
 
+/** The clips right before and after this one in its video. A clip that was cut in two goes on in one of them. */
+function besides(job, clips, clip) {
+  const cuts = job.videos.find((v) => v.key === clip.key).info.clips;
+  const last = clip.parts[clip.parts.length - 1].index;
+  return [["before", clip.index - 1], ["after", last + 1]].filter(([, i]) => cuts[i]).map(([where, i]) => {
+    const id = `${clip.key}:${i}`;
+    // Every join is kept as "this piece belongs to the one before it"
+    return { where, cut: cuts[i], joins: where === "before" ? clip.parts[0].id : id, card: clips.find((c) => [...c.parts, ...c.others].some((p) => p.id === id)) };
+  });
+}
+
 function Results({ job, notes, change, active, onRetry, onBack }) {
   const toast = useToast();
   const [chosen, setChosen] = useState({}); // clip id -> { picture, noList }
   const [watched, setWatched] = useState(null); // key of the video that is open
   const clips = useMemo(() => buildClips(job, notes), [job, notes]);
   const [reading, setReading] = useState(null); // card whose comments are open
+  const [joining, setJoining] = useState(null); // card that belongs to another one
   const viewers = useViewers(job, clips, notes.names);
   const ordered = useMemo(() => byFavourite(clips, viewers.cards), [clips, viewers.cards]);
   const working = job.videos.filter((v) => !["ready", "failed"].includes(v.state));
@@ -201,6 +213,14 @@ function Results({ job, notes, change, active, onRetry, onBack }) {
     const p = clip.pictures[picture] || clip.pictures[0];
     return `/api/clip-finder/lens?key=${p.key}&at=${p.at}${noList ? "&nolist=1" : ""}${wait ? `&wait=${wait}` : ""}`;
   };
+
+  function join(clip, { where, joins, card }) {
+    // The joined card takes the name of its first piece, and goes on with the ticks of the card it was joined with
+    const ticks = (list) => (where === "before" ? list : list.includes(card.id) ? [...new Set([...list, clip.id])] : list.filter((x) => x !== clip.id));
+    change((r) => ({ joined: [...new Set([...r.joined, joins])], done: ticks(r.done), opened: ticks(r.opened) }));
+    setJoining(null);
+    toast("Joined. The X on the card takes it apart again.");
+  }
 
   function openNext() {
     const opened = next.filter((clip, i) => window.open(lensUrl(clip, i * LENS_GAP_MS), "_blank"));
@@ -268,6 +288,7 @@ function Results({ job, notes, change, active, onRetry, onBack }) {
         viewers={viewers} clips={clips} done={job.done} onOpen={setReading}
         onName={(key, word, clip) => change((r) => ({ names: { ...r.names, [key]: { ...r.names?.[key], [word]: clip } } }))}
       />
+      <JoinWith clip={clips.find((c) => c.id === joining)} job={job} clips={clips} onJoin={join} onClose={() => setJoining(null)} />
       <CommentList clip={clips.find((c) => c.id === reading)} said={viewers.cards.get(reading)} onClose={() => setReading(null)} />
 
       {clips.length ? (
@@ -287,11 +308,10 @@ function Results({ job, notes, change, active, onRetry, onBack }) {
               onChoose={(next) => setChosen((all) => ({ ...all, [clip.id]: { picture: 0, noList: false, ...all[clip.id], ...next } }))}
               done={notes.done.includes(clip.id)}
               onDone={(on) => change((r) => ({ done: on ? [...new Set([...r.done, clip.id])] : r.done.filter((x) => x !== clip.id) }))}
-              onJoin={clip.index > 0 ? () => change((r) => ({ joined: [...r.joined, clip.parts[0].id] })) : null}
-              onApart={clip.parts.length > 1 || clip.others.length ? () => change((r) => ({
-                joined: r.joined.filter((x) => !clip.parts.some((p) => p.id === x)),
-                apart: [...new Set([...r.apart, ...clip.others.map((o) => o.id)])],
-              })) : null}
+              onJoin={besides(job, clips, clip).length ? () => setJoining(clip.id) : null}
+              onApart={clip.parts.length > 1 || clip.others.length ? () => change((r) => (clip.parts.length > 1 // what was joined by hand comes apart first
+                ? { joined: r.joined.filter((x) => !clip.parts.some((p) => p.id === x)) }
+                : { apart: [...new Set([...r.apart, ...clip.others.map((o) => o.id)])] })) : null}
             />
           ))}
         </div>
@@ -299,6 +319,29 @@ function Results({ job, notes, change, active, onRetry, onBack }) {
         <div className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(212px,1fr))]" aria-hidden="true">{Array.from({ length: 5 }, (_, i) => <div key={i} className="loading rounded-[16px] aspect-[4/5]" />)}</div>
       ) : <Empty title="No clips were found" text="The videos could not be loaded. Try other links." />}
     </>
+  );
+}
+
+/** Asks which clip a piece belongs to, with pictures. */
+function JoinWith({ clip, job, clips, onJoin, onClose }) {
+  if (!clip) return <Sheet open={false} onClose={onClose} title="Join" />;
+  const picture = (at) => <Picture src={pictureUrl({ key: clip.key, at }, "&small=1")} eager />;
+  return (
+    <Sheet open onClose={onClose} title="Which clip does this belong to?">
+      <div className="flex items-center gap-4 mb-6">
+        <span className="shot !w-20 !aspect-[4/5] !rounded-xl flex-none">{picture(clip.parts[0].pictures[0])}</span>
+        <p className="text-muted">This piece goes from {clock(clip.start)} to {clock(clip.end)}. Click the picture that shows the same clip.</p>
+      </div>
+      <div className="grid grid-cols-2 gap-4 max-w-[420px]">
+        {besides(job, clips, clip).map((beside) => (
+          <button key={beside.where} className="text-left rounded-[16px] hover:ring-2 ring-mark p-1.5" onClick={() => onJoin(clip, beside)}>
+            <span className="shot !aspect-[4/5] block">{picture(beside.cut.pictures[0])}</span>
+            <span className="block font-semibold mt-2 px-1">The one {beside.where}</span>
+            <span className="block small text-muted num px-1 pb-1">{clock(beside.cut.start)} to {clock(beside.cut.end)}</span>
+          </button>
+        ))}
+      </div>
+    </Sheet>
   );
 }
 
@@ -342,11 +385,10 @@ function ClipCard({ clip, total, active, said, onSaid, lens, opened, onLens, cho
       )}
 
       <div className="flex gap-1.5 mt-2.5">
-        <a className="btn btn-small flex-1" href={lens} target="_blank" rel="noopener" onClick={onLens}><Icon name={opened ? "check" : "search"} size={16} />Google Lens</a>
+        <a className="btn btn-small flex-1" href={lens} target="_blank" rel="noopener" onClick={onLens}><Icon name={opened ? "check" : "search"} size={16} />{onJoin && onApart ? "Lens" : "Google Lens"}</a>
         <button className={`btn btn-small btn-icon ${choice.noList ? "!bg-mark !text-ink" : ""}`} aria-pressed={choice.noList} aria-label="Cut off the side with the ranking list" title="Cut off the side with the ranking list" onClick={() => onChoose({ noList: !choice.noList })}><Icon name="text" size={16} /></button>
-        {onApart
-          ? <button className="btn btn-small btn-icon" aria-label="Take apart again" title="Not the same clip: take apart again" onClick={onApart}><Icon name="close" size={16} /></button>
-          : onJoin && <button className="btn btn-small btn-icon" aria-label="Join with the clip before" title="Join with the clip before it in the video" onClick={onJoin}><Icon name="join" size={16} /></button>}
+        {onJoin && <button className="btn btn-small btn-icon" aria-label="Join with another clip" title="Part of another clip? Join them" onClick={onJoin}><Icon name="join" size={16} /></button>}
+        {onApart && <button className="btn btn-small btn-icon" aria-label="Take apart again" title="Not the same clip: take apart again" onClick={onApart}><Icon name="close" size={16} /></button>}
       </div>
       {said && <Said said={said} onOpen={onSaid} />}
     </article>
