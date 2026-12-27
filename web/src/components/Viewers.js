@@ -12,7 +12,6 @@ import { topicName } from "@/lib/topics";
 
 export const youtubeId = (url) => url?.match(/(?:youtu\.be\/|\/shorts\/|[?&]v=)([\w-]{11})/)?.[1] || null;
 const amount = (n) => (n >= 1000 ? new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(n) : String(n));
-const SURE = 5; // so many comments make a favourite
 
 // The page asks for the cuts again and again. The same cuts give the same object, so nothing is worked out twice.
 const seen = new Map();
@@ -38,8 +37,11 @@ export function useViewers(job, clips, names) {
     }),
   })));
   const said = useMemo(() => timedJudge(cuts, names, version), [cuts, names, version]);
-  const cards = useMemo(() => new Map(said.clips.map((c, i) => [c.card, { ...c, favourite: i === 0 && c.comments.length >= SURE && said.clips.length > 1 }])), [said]);
-  return { ...said, cards, cuts, ids, others: job.videos.length - ids.length, noKey: keyLoaded && !apiKey, again: () => readAgain(ids, apiKey) };
+  const read = ids.map(commentsOf).filter(Boolean);
+  const loading = !apiKey || read.length < ids.length || read.some((v) => v.state === "loading");
+  // "place" is 1 for the clip viewers liked most. It is given once everything is read, so no card jumps around before that.
+  const cards = useMemo(() => new Map(said.clips.map((c, i) => [c.card, { ...c, place: loading ? null : i + 1 }])), [said, loading]);
+  return { ...said, cards, loading, cuts, ids, others: job.videos.length - ids.length, noKey: keyLoaded && !apiKey, again: () => readAgain(ids, apiKey) };
 }
 
 const comments = (n) => `${n.toLocaleString("en-US")} comment${n === 1 ? "" : "s"}`;
@@ -50,7 +52,7 @@ const mood = (r) => r.feelings.slice(0, 2).map((f) => FEELING_NAMES[f]).join(", 
 export default function Viewers({ viewers, clips, done, onName, onOpen }) {
   const { apiKey, go } = useApp();
   const [all, setAll] = useState(false);
-  const { cards, ids, cuts, others, noKey, found, open, again } = viewers;
+  const { cards, loading, ids, cuts, others, noKey, found, open, again } = viewers;
   if (!ids.length) return null;
   if (noKey) return (
     <section className="note flex items-center gap-4 mb-9">
@@ -60,7 +62,6 @@ export default function Viewers({ viewers, clips, done, onName, onOpen }) {
   );
 
   const videos = ids.map(commentsOf).filter(Boolean);
-  const loading = !apiKey || videos.length < ids.length || videos.some((v) => v.state === "loading");
   const read = videos.reduce((sum, v) => sum + v.comments.length, 0);
   const total = videos.reduce((sum, v) => sum + Math.max(v.total || 0, v.comments.length), 0);
   const failed = videos.filter((v) => v.state === "failed");
@@ -134,6 +135,17 @@ export default function Viewers({ viewers, clips, done, onName, onOpen }) {
     </section>
   );
 }
+
+/** The clips viewers liked most come first, those nobody wrote about stay behind them in their old order. */
+export function byFavourite(clips, cards) {
+  const place = (clip) => cards.get(clip.id)?.place ?? Infinity;
+  return [...clips].sort((a, b) => (place(a) === place(b) ? 0 : place(a) - place(b)));
+}
+
+const ENDS = { one: "st", two: "nd", few: "rd", other: "th" };
+const order = new Intl.PluralRules("en-US", { type: "ordinal" });
+/** 1 is "1st favourite" */
+export const placeName = (n) => `${n}${ENDS[order.select(n)]} favourite`;
 
 /** Under a clip: how viewers liked it. */
 export function Said({ said, onOpen }) {

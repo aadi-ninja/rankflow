@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Empty, Icon, PageHead, Glow, Picture, Spinner, plural, timeAgo, useToast } from "@/components/ui";
 import VideoCheck, { cutList } from "@/components/VideoCheck";
-import Viewers, { CommentList, Said, useViewers, youtubeId } from "@/components/Viewers";
+import Viewers, { CommentList, Said, byFavourite, placeName, useViewers, youtubeId } from "@/components/Viewers";
 import Watching from "@/components/Watching";
 import { useApp } from "@/lib/app";
 import { askFinder, clock, loadEarly, pictureUrl } from "@/lib/finder";
@@ -183,13 +183,14 @@ function Results({ job, notes, change, active, onRetry, onBack }) {
   const clips = useMemo(() => buildClips(job, notes), [job, notes]);
   const [reading, setReading] = useState(null); // card whose comments are open
   const viewers = useViewers(job, clips, notes.names);
+  const ordered = useMemo(() => byFavourite(clips, viewers.cards), [clips, viewers.cards]);
   const working = job.videos.filter((v) => !["ready", "failed"].includes(v.state));
   const refused = working.filter((v) => v.state === "refused");
   const failed = job.videos.filter((v) => v.state === "failed");
   const rows = [...working.filter((v) => v.state !== "refused"), ...failed];
   const loaded = job.videos.filter((v) => v.info);
   const credits = [...new Set(job.videos.flatMap((v) => v.info?.credits || []))];
-  const open = clips.filter((c) => !notes.done.includes(c.id));
+  const open = ordered.filter((c) => !notes.done.includes(c.id));
   const fresh = open.filter((c) => !notes.opened.includes(c.id));
   const next = (fresh.length ? fresh : open).slice(0, LENS_AT_ONCE);
   const markOpened = (ids) => change((r) => ({ opened: [...new Set([...r.opened, ...ids])] }));
@@ -271,7 +272,7 @@ function Results({ job, notes, change, active, onRetry, onBack }) {
 
       {clips.length ? (
         <div className="grid gap-x-4 gap-y-8 grid-cols-[repeat(auto-fill,minmax(212px,1fr))]">
-          {clips.map((clip) => (
+          {ordered.map((clip) => (
             <ClipCard
               key={clip.id}
               clip={clip}
@@ -322,7 +323,7 @@ function ClipCard({ clip, total, active, said, onSaid, lens, opened, onLens, cho
         <span className="on-shot left-2 bottom-2">{clock(clip.start)}, {Math.max(1, Math.round(clip.end - clip.start))}s</span>
         <span className="absolute z-[1] left-2 top-2 grid justify-items-start gap-1">
           {clip.uses > 1 && <span className="on-shot !static !bg-mark text-ink">In {clip.uses} of {total} videos</span>}
-          {said?.favourite && <span className="on-shot !static">Viewers&apos; favourite</span>}
+          {said?.place && <span className={`on-shot !static ${said.place <= 3 ? "!bg-text text-ink" : ""}`}>{placeName(said.place)}</span>}
         </span>
         <button
           className={`absolute z-[1] right-2 top-2 grid place-items-center w-8 h-8 rounded-full ${done ? "bg-mark text-ink" : "bg-[rgb(18_18_20/0.74)] text-text hover:bg-black"}`}
@@ -345,7 +346,7 @@ function ClipCard({ clip, total, active, said, onSaid, lens, opened, onLens, cho
         <button className={`btn btn-small btn-icon ${choice.noList ? "!bg-mark !text-ink" : ""}`} aria-pressed={choice.noList} aria-label="Cut off the side with the ranking list" title="Cut off the side with the ranking list" onClick={() => onChoose({ noList: !choice.noList })}><Icon name="text" size={16} /></button>
         {onApart
           ? <button className="btn btn-small btn-icon" aria-label="Take apart again" title="Not the same clip: take apart again" onClick={onApart}><Icon name="close" size={16} /></button>
-          : onJoin && <button className="btn btn-small btn-icon" aria-label="Join with the clip before" title="Join with the clip before" onClick={onJoin}><Icon name="join" size={16} /></button>}
+          : onJoin && <button className="btn btn-small btn-icon" aria-label="Join with the clip before" title="Join with the clip before it in the video" onClick={onJoin}><Icon name="join" size={16} /></button>}
       </div>
       {said && <Said said={said} onOpen={onSaid} />}
     </article>
