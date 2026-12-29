@@ -6,6 +6,7 @@ Writes one JSON object per line: {"id", "percent"} while loading,
 {"id", "ok": true, "info": {...}} or {"id", "ok": false, "error": "...", "late": true}
 """
 import json
+import re
 import sys
 import threading
 import time
@@ -72,10 +73,31 @@ def work(job):
     answer({"id": job["id"], **result})
 
 
+def read_new_instagram():
+    """Since the end of December 2026 Instagram writes "RelayPrefetchedStreamCache@1a2b3c" in its
+    public pages. yt-dlp looks for the name without the end, and so it misses the video."""
+    try:
+        # Not with get_info_extractor, because that only gives a stand-in
+        from yt_dlp.extractor.instagram import InstagramIE as site
+        load = site._download_webpage_handle
+    except (ImportError, AttributeError):
+        return  # a later yt-dlp looks different, the other sites must still work
+
+    def load_with_old_name(self, *args, **kwargs):
+        answered = load(self, *args, **kwargs)
+        if not answered:
+            return answered
+        page, *rest = answered
+        return (re.sub(r"(RelayPrefetchedStreamCache)(?:@|\\u0040)\w+", r"\1", page), *rest)
+
+    site._download_webpage_handle = load_with_old_name
+
+
 if __name__ == "__main__":
     # Load the parts for these sites now, not during the first download
     for name in ("Youtube", "TikTok", "Instagram", "Reddit", "Facebook"):
         yt_dlp.extractor.get_info_extractor(name)
+    read_new_instagram()
     answer({"ready": yt_dlp.version.__version__})
     with ThreadPoolExecutor(max_workers=12) as pool:
         for line in sys.stdin:
